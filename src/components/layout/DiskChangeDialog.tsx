@@ -15,10 +15,11 @@ export function DiskChangeDialog() {
   const name = useTabsStore((s) => (conflict ? selectTab(s, conflict.tabId)?.name : undefined));
   // Never stacks on another modal: it shows once that one closes
   const otherModalOpen = useUiStore((s) => s.dialog !== null || s.pendingClose !== null);
-  const [comparing, setComparing] = useState<string | null>(null);
+  // The compared conflict's id: a later conflict, even on the same tab, opens on the question
+  const [comparing, setComparing] = useState<number | null>(null);
 
   const tabId = conflict?.tabId ?? null;
-  const isComparing = !!tabId && comparing === tabId;
+  const isComparing = !!conflict && comparing === conflict.id;
 
   return (
     <Modal
@@ -34,7 +35,7 @@ export function DiskChangeDialog() {
           Reload from disk
         </Button>
         <div className="flex gap-3">
-          <Button variant="secondary" onClick={() => setComparing(isComparing ? null : tabId)}>
+          <Button variant="secondary" onClick={() => setComparing(isComparing ? null : (conflict?.id ?? null))}>
             {isComparing ? 'Hide comparison' : 'Compare'}
           </Button>
           <Button onClick={() => tabId && keepMyVersion(tabId)} data-autofocus>
