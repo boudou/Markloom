@@ -8,6 +8,11 @@
 // own handler before any other plugin's key handler or keymap acts; when nothing moved, that read
 // changes nothing.
 //
+// A click into the editor while it has no focus needs the read sooner: 20 ms after it takes focus,
+// ProseMirror puts the browser's selection back where its state says when it has not heard of a
+// move, so the click's caret went back to where it was before, and the key acted there (#296). The
+// read is replayed in a timer set as the editor takes focus, which runs before ProseMirror's.
+//
 // A selected node (a definition, front matter, a formula, an image) has no caret of its own: the
 // browser's hidden selection sits between non-editable blocks, and when a key arrives Chrome moves
 // it to the first caret position in the document and reports that (#234). Read before the key, the
@@ -95,6 +100,11 @@ function selectionToDocumentEdge(doc: ProseNode, selection: NodeSelection, edge:
   if (!anchor) return new AllSelection(doc);
 
   return TextSelection.create(doc, anchor.head, head.head);
+}
+
+/** Makes ProseMirror read the browser's selection now, through its own `selectionchange` handler */
+function replaySelectionChange(view: EditorView): void {
+  view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
 }
 
 /** Whether a selection-only transaction moves a collapsed caret to where the browser's selection is */
@@ -193,6 +203,18 @@ export const caretSync = $prose(() => {
           return false;
         },
         touchstart: disarm,
+        focus: (view) => {
+          const clicked = beforeClick;
+
+          // Set before ProseMirror's own focus handler sets its timer, so this one runs first (#296)
+          if (clicked) {
+            setTimeout(() => {
+              if (!view.isDestroyed && view.hasFocus() && view.state.selection.eq(clicked)) replaySelectionChange(view);
+            });
+          }
+
+          return false;
+        },
         blur: disarm,
         keydown: (view, event) => {
           // Runs before the editor's own key handling, so its commands see the new value
@@ -232,9 +254,7 @@ export const caretSync = $prose(() => {
 
           // A node or cell the editor selected itself (a click on a definition, an arrow onto an
           // image) shows no caret of its own, so the browser's selection would lose it
-          if (view.hasFocus() && (selection instanceof TextSelection || clickUnread)) {
-            view.dom.ownerDocument.dispatchEvent(new Event('selectionchange'));
-          }
+          if (view.hasFocus() && (selection instanceof TextSelection || clickUnread)) replaySelectionChange(view);
 
           // After the replay, so the read it makes is no key's own command
           handlingKey = true;
