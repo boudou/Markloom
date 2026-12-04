@@ -897,8 +897,19 @@ test("a document's HTML can't set the app's image markers (#287) @rich-text @ima
     await expect(rendered.getByRole('img', { name: `Image not found: ${alt}`, exact: true })).toHaveCount(0);
   }
 
+  // The audio plays the file its src names (#304)
+  const audio = rendered.locator('audio');
+
+  await expect.poll(() => audio.evaluate((media) => media instanceof HTMLMediaElement && media.src.startsWith('blob:') && media.readyState >= 1)).toBe(true);
+  await expect(audio).toHaveAttribute('data-document-src', 'assets/tone.wav');
+
   await expect(rendered.getByRole('img', { name: 'Marked image', exact: true })).toHaveAttribute('data-markdown-src', 'assets/pic.png');
-  await expect(rendered.locator('[data-document-srcset*="elsewhere"]')).toHaveCount(0);
+
+  // No marker the document set survives anywhere
+  const forged = () =>
+    rendered.evaluate((root) => [root, ...root.querySelectorAll('*')].flatMap((element) => [...element.attributes].flatMap(({ name, value }) => (value.includes('elsewhere') ? [name] : []))));
+
+  await expect.poll(forged).toEqual([]);
 });
 
 /** Copies a file of the test folder to another path in it, as another app would */

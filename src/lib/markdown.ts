@@ -4,7 +4,7 @@ import type StateBlock from 'markdown-it/lib/rules_block/state_block.mjs';
 import DOMPurify from 'dompurify';
 import { CALLOUT_MARKER, calloutTitleHtml, type CalloutKind } from './callouts';
 import { highlightCode } from '@/features/syntax-highlight';
-import { IMAGE_MARKER_ATTRIBUTES } from '@/features/editor/utils/documentImages';
+import { IMAGE_MARKER_ATTRIBUTES } from '@/features/editor/utils/imageMarkers';
 
 // Real HTML element names; anything else in angle brackets is treated as literal text
 const KNOWN_HTML_TAGS = new Set(

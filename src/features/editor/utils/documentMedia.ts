@@ -4,6 +4,7 @@
 // addresses (https:, data:, blob:, //host) stay as written.
 import { canResolveRelative } from '@/features/file-tree/api/fileSystem';
 import { isAbsoluteUrl, resolveSourcePath } from '@/lib/documentPath';
+import { DOCUMENT_POSTER, DOCUMENT_SRC, DOCUMENT_SRCSET, IMAGE_PATH, MEDIA_PENDING } from './imageMarkers';
 import { documentFileUrl, markImageMissing } from './previewImages';
 
 interface MediaCandidate {
@@ -61,27 +62,23 @@ function parseSingle(value: string): MediaCandidate[] {
 const RULES: MediaRule[] = [
   {
     attribute: 'srcset',
-    original: 'data-document-srcset',
+    original: DOCUMENT_SRCSET,
     selector: 'img[srcset], picture > source[srcset]',
     parse: parseSrcset,
   },
   {
     attribute: 'src',
-    original: 'data-document-src',
+    original: DOCUMENT_SRC,
     selector: 'video[src], audio[src], video > source[src], audio > source[src]',
     parse: parseSingle,
   },
   {
     attribute: 'poster',
-    original: 'data-document-poster',
+    original: DOCUMENT_POSTER,
     selector: 'video[poster]',
     parse: parseSingle,
   },
 ];
-
-// Set while an element's addresses are being read, so a failed load of the address as written
-// (against the app's own server) isn't taken for a missing image
-const PENDING = 'data-media-pending';
 
 /** The attribute value for `candidates`; null (remove the attribute) when there are none */
 function formatCandidates(candidates: MediaCandidate[]): string | null {
@@ -142,7 +139,7 @@ async function resolveElement(element: Element, media: PendingMedia[], docPath: 
     })
   );
 
-  element.removeAttribute(PENDING);
+  element.removeAttribute(MEDIA_PENDING);
 
   // A changed <source> doesn't make its video or audio choose again by itself
   const parent = element.parentElement;
@@ -178,7 +175,7 @@ export function showDocumentMedia(root: ParentNode, docPath: string | null): voi
 
       if (!resolvable) continue;
 
-      element.setAttribute(PENDING, '');
+      element.setAttribute(MEDIA_PENDING, '');
       const entry = { rule, original, candidates };
       const media = elements.get(element);
 
@@ -194,7 +191,7 @@ export function showDocumentMedia(root: ParentNode, docPath: string | null): voi
 
 /** Whether `element`'s media addresses are still being read from the folder */
 export function isMediaPending(element: Element): boolean {
-  return element.hasAttribute(PENDING);
+  return element.hasAttribute(MEDIA_PENDING);
 }
 
 // The label each img that listens for a failed load names, as of the latest call
@@ -224,7 +221,7 @@ export function markMissingOnFailedLoad(img: HTMLImageElement, label: () => stri
     // A relative src fails against the app's own address until showImage swaps in its object URL
     // (or reports the file missing); a missing img keeps its path, so this holds after a box too.
     // A blob src that fails is a file that read but wouldn't decode (see markImageMissing).
-    if (img.dataset.imagePath && !img.src.startsWith('blob:')) return;
+    if (img.hasAttribute(IMAGE_PATH) && !img.src.startsWith('blob:')) return;
 
     // A relative srcset candidate is still being read; its failure says nothing yet
     if (isMediaPending(img)) return;
