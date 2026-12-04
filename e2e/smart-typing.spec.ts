@@ -91,6 +91,37 @@ test('with Close brackets as you type off, brackets are typed alone @editing @ri
   expect(await savedLines(app)).toContain('(a');
 });
 
+// Rich text turns the typed Markdown into an image node (#299); Markdown mode shows it in the preview
+for (const pairs of [true, false]) {
+  test(`typing an image's Markdown shows the image, brackets closing ${pairs ? 'on' : 'off'} (#299) @editing @rich-text @images`, async ({ app, page }) => {
+    if (!pairs) await setOption(page, 'Close brackets as you type', false);
+    await newLine(app);
+    await page.keyboard.type('![Loose](assets/pic.png)');
+
+    const image = app.rendered().getByRole('img', { name: 'Loose', exact: true });
+
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true);
+
+    // The whole line: a closer left behind by bracket closing would follow the image
+    expect(await savedLines(app)).toContain('![Loose](assets/pic.png)');
+  });
+}
+
+test('image Markdown typed inside inline code stays code (#299) @editing @rich-text @images', async ({ app, page }) => {
+  await newLine(app);
+  await page.keyboard.type('`foobar`');
+
+  // Back to between "foo" and "bar"; in Markdown mode the closing backtick is still text
+  const steps = app.editorMode === 'wysiwyg' ? 3 : 4;
+
+  for (let i = 0; i < steps; i++) await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('![a](b)');
+
+  await expect(app.rendered().locator('code', { hasText: 'foo![a](b)bar' })).toBeVisible();
+  expect(await savedLines(app)).toContain('`foo![a](b)bar`');
+});
+
 test('quotes stay straight by default @editing @rich-text', async ({ app, page }) => {
   await newLine(app);
   await page.keyboard.type(`"Hi" it's`);

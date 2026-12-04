@@ -1,8 +1,9 @@
 // Milkdown extensions that make the rich-text editor behave like the preview:
 // Mermaid blocks render as diagrams, relative images load from the open folder
 // (through the preview's image cache), and task-list checkboxes can be ticked.
-import { $prose, $view } from '@milkdown/kit/utils';
-import { codeBlockAttr, codeBlockSchema, headingSchema, imageSchema, linkSchema } from '@milkdown/kit/preset/commonmark';
+import { $inputRule, $prose, $view } from '@milkdown/kit/utils';
+import { InputRule } from '@milkdown/kit/prose/inputrules';
+import { codeBlockAttr, codeBlockSchema, headingSchema, imageSchema, inlineCodeSchema, linkSchema } from '@milkdown/kit/preset/commonmark';
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import type { Node as ProseNode, NodeType } from '@milkdown/kit/prose/model';
 import type { Transform } from '@milkdown/kit/prose/transform';
@@ -460,6 +461,27 @@ export const imageSchemaFix = imageSchema.extendSchema((prev) => (ctx) => {
     },
   };
 });
+
+// Typing `![alt](src)` or `![alt](src "title")` makes an image (#299). The commonmark preset's own
+// rule isn't in its `commonmark` list, and its pattern isn't anchored to the cursor, so an earlier
+// literal `![a](b)` in the paragraph would be replaced instead. Milkdown's input rule runner skips
+// code blocks but ignores InputRule's `inCodeMark`, so inline code is checked here, as in math.ts.
+// Bracket closing (smartTyping.ts) removes its `)` after the image.
+const TYPED_IMAGE = /!\[([^\]]*)\]\(([^\s()]+)(?:\s+"([^"]*)")?\)$/;
+
+export const imageInputRule = $inputRule(
+  (ctx) =>
+    new InputRule(TYPED_IMAGE, (state, match, start, end) => {
+      const inCode =
+        state.doc.rangeHasMark(start, end, inlineCodeSchema.type(ctx)) || state.doc.resolve(end).marks().some((mark) => mark.type.spec.code);
+
+      if (inCode) return null;
+
+      const [, alt, src, title = ''] = match;
+
+      return state.tr.replaceWith(start, end, imageSchema.type(ctx).create({ src, alt, title }));
+    })
+);
 
 // ---------------------------------------------------------------------------
 // Links: text typed right after a link is plain, as it is in Markdown mode.
