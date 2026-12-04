@@ -176,6 +176,7 @@ test('folder search (Ctrl+Shift+F) finds a line and opens its file @documents', 
 const LANDINGS = [
   { query: 'Last paragraph', file: 'references.md', holder: 'p', caret: /^Last paragraph\.$/ },
   { query: 'Paragraph 12 of', file: 'footnotes.md', holder: 'p', caret: /^Paragraph 12 of the footnotes fixture/ },
+  { query: 'the appendix, page 12', file: 'footnote-continuation.md', holder: 'p', caret: /^See\sthe appendix, page 12\.$/ },
   { query: 'After the HTML', file: 'html.md', holder: 'p', caret: /^After the HTML\.$/ },
   { query: 'Open task', file: 'fixture.md', holder: 'li', caret: /^(?!.*Done task).*Open task/ },
   { query: 'Loom 5', file: 'pages.md', holder: 'tr', caret: /Loom 5/ },

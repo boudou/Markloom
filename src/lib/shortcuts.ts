@@ -5,6 +5,8 @@ const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
 
 export const isMac = /Mac|iPhone|iPad/.test(platform);
 
+export const isWindows = platform.startsWith('Win');
+
 // The browser keeps some combinations for itself (Ctrl+N, Ctrl+T, Ctrl+W); the desktop app does not.
 export const isDesktop = typeof window !== 'undefined' && !!window.markloomDesktop;
 

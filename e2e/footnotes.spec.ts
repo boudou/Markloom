@@ -2,8 +2,7 @@
 // back, exports and Copy as rich text carry them styled, and rich text styles its own footnote
 // nodes. folder/footnotes.md has a definition mid-document, references in a paragraph, a callout's
 // first line, a list, a table and the start of a paragraph, and a "## fn1" heading that must keep
-// its id. Word export
-// (#204) writes them as Word footnotes.
+// its id. Word export (#204) writes them as Word footnotes.
 import JSZip from 'jszip';
 import type { Page } from '@playwright/test';
 import { test, expect, downloadOf, expectNoPreviewInRichText, seedText, type SavedFile } from './fixtures';
@@ -230,35 +229,44 @@ test('Word writes real footnotes, with an edit made just before export @export',
   expect(await read('word/_rels/footnotes.xml.rels')).toContain('Target="https://example.com/note"');
 });
 
-// The definitions at the end of the fixture are on adjacent lines; rich text writes each as a block
-// of its own, and saving keeps the untouched ones and the lines between them as written (#220)
-for (const { edited, line } of [
-  { edited: 'First.', line: '[^1]: First.\n' },
-  { edited: 'From the callout.', line: '[^c]: From the callout.\n' },
+// Rich text writes each definition as a block of its own and re-serializes the whole document:
+// saving keeps the untouched blocks, and the lines between them, as written (#220, #297). Each case
+// types " Edited" at the end of some lines, saves once, and expects only those lines changed.
+// footnotes.md: adjacent definitions at the end, and a paragraph that starts with a reference, whose
+// wrapped line starts with a link. footnote-continuation.md: a definition that also reads as a link
+// definition, with a lazy continuation line, then two adjacent definitions.
+const CONTINUED = 'footnote-continuation.md';
+
+for (const { file, edits } of [
+  { file: 'footnotes.md', edits: [{ after: 'First.', line: '[^1]: First.\n' }] },
+  { file: 'footnotes.md', edits: [{ after: 'From the callout.', line: '[^c]: From the callout.\n' }] },
+  { file: 'footnotes.md', edits: [{ after: 'starts with a link.', line: '[onto a line](https://example.com/wrap) that starts with a link.\n' }] },
+  { file: CONTINUED, edits: [{ after: 'Cited', line: 'Cited[^see], [^two] and [^three].\n' }] },
+  { file: CONTINUED, edits: [{ after: 'Second note.', line: '[^two]: Second note.\n' }] },
+  {
+    file: CONTINUED,
+    edits: [
+      { after: 'Second note.', line: '[^two]: Second note.\n' },
+      { after: 'Third note.', line: '[^three]: Third note.\n' },
+    ],
+  },
 ]) {
-  test(`editing the adjacent definition "${edited}" leaves the others as written @parity @rich-text`, async ({ app, page }) => {
-    await app.placeCursorAfter(edited);
-    await page.keyboard.type(' Edited');
+  test(`editing "${edits.map(({ after }) => after).join('" and "')}" in ${file} leaves the rest as written @parity @rich-text`, async ({ app, page }) => {
+    if (file !== 'footnotes.md') {
+      await app.openFile(file);
+      await expect(app.rendered()).toContainText(edits[0].after);
+    }
+
+    for (const { after } of edits) {
+      await app.placeCursorAfter(after);
+      await page.keyboard.type(' Edited');
+    }
+
     await app.save();
 
-    const expected = seedText('footnotes.md').replace(line, line.replace(/\n$/, ' Edited\n'));
+    const expected = edits.reduce((text, { line }) => text.replace(line, line.replace(/\n$/, ' Edited\n')), seedText(file));
 
-    expect(expected).not.toBe(seedText('footnotes.md'));
-    expect(await app.readFile('footnotes.md')).toBe(expected);
+    expect(expected).not.toBe(seedText(file));
+    expect(await app.readFile(file)).toBe(expected);
   });
 }
-
-// A paragraph that starts with a reference is no definition: editing its wrapped line, which starts
-// with a link, keeps it one paragraph (#220)
-test('editing a paragraph that starts with a reference keeps it whole @parity @rich-text', async ({ app, page }) => {
-  const line = '[onto a line](https://example.com/wrap) that starts with a link.\n';
-
-  await app.placeCursorAfter('starts with a link.');
-  await page.keyboard.type(' Edited');
-  await app.save();
-
-  const expected = seedText('footnotes.md').replace(line, line.replace(/\n$/, ' Edited\n'));
-
-  expect(expected).not.toBe(seedText('footnotes.md'));
-  expect(await app.readFile('footnotes.md')).toBe(expected);
-});

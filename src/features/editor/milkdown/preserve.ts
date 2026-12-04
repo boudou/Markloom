@@ -2,7 +2,7 @@
 // (table padding, rule style, list markers, spacing) and floods git diffs. This keeps
 // the user's original text for every top-level block whose meaning didn't change.
 import MarkdownIt from 'markdown-it';
-import { frontMatterPlugin, mathPlugin } from '@/lib/markdown';
+import { frontMatterPlugin, mathPlugin, type Token } from '@/lib/markdown';
 
 // Plain renderer used only to compare meaning (no highlighting, no other app plugins). It reads
 // math as the preview does, so `$$x$$` and its multi-line form, as rich text writes it, match.
@@ -48,15 +48,13 @@ function blockKey(text: string): string {
 }
 
 /**
- * A definition's key: a link definition by what it defines, since rich text normalizes how it is
- * written (`[guide]:   <url>` comes back as `[guide]: url`); a footnote definition by its rendered
- * text, label included (`*a*` comes back as `_a_`), unless it also reads as a link definition,
- * which renders nothing.
+ * A definition's key. A footnote definition by its rendered text, label included (`*a*` comes back
+ * as `_a_`), its `[` escaped: `[^1]: First.` also reads as a link definition, which renders nothing.
+ * A link definition by what it defines, since rich text normalizes how it is written
+ * (`[guide]:   <url>` comes back as `[guide]: url`).
  */
 function definitionKey(text: string): string {
-  const rendered = FOOTNOTE_DEFINITION.test(text) ? blockKey(text) : '';
-
-  if (rendered) return `definition\0${rendered}`;
+  if (FOOTNOTE_DEFINITION.test(text)) return `footnote\0${blockKey(text.replace('[', '\\['))}`;
 
   const env: DefinitionEnv = {};
   comparer.parse(text, env);
@@ -96,11 +94,24 @@ function definitionBlocks(lines: string[], from: number, to: number, definitionS
 }
 
 /**
+ * The footnote definition `token` continues, if any: one that also reads as a link definition
+ * (`[^1]: See`) and ends on the line before a paragraph (a lazy continuation line) or indented code
+ * (rich text indents continuation lines). The preview and rich text read them as one definition.
+ */
+function continuedFootnote(definition: Block | undefined, token: Token, start: number): Block | undefined {
+  const continues = token.type === 'paragraph_open' || token.type === 'code_block';
+
+  return definition && continues && definition.end === start && FOOTNOTE_DEFINITION.test(definition.text) ? definition : undefined;
+}
+
+/**
  * Top-level blocks with their exact source text, including the definitions between them. Rich
  * text has one top-level node for each: a markdown-it block, or a link or footnote definition.
  * The comparer knows no footnotes, so it reads adjacent footnote definitions as one paragraph when
  * the first one isn't also a valid link definition; those are split here, one block per
- * definition, so an edit to one leaves its neighbours' text as written (#220).
+ * definition, so an edit to one leaves its neighbours' text as written (#220). When it is one, the
+ * comparer ends it at its first line and reads its continuation lines, and any definitions right
+ * after them, as a paragraph or indented code; those are joined back to it and split (#297).
  */
 function splitBlocks(lines: string[], markdown: string): Block[] {
   const tokens = comparer.parse(markdown, {});
@@ -110,17 +121,27 @@ function splitBlocks(lines: string[], markdown: string): Block[] {
   for (const token of tokens) {
     if (token.level !== 0 || !token.map || token.nesting === -1) continue;
     const start = token.map[0];
-    blocks.push(...definitionBlocks(lines, covered, start));
+    const definitions = definitionBlocks(lines, covered, start);
     covered = token.map[1];
     const text = lines.slice(start, token.map[1]).join('\n').replace(/\s+$/, '');
 
     // markdown-it counts a list's trailing blank line as part of the list; measure the real text
-    if (!text) continue;
+    if (!text) {
+      blocks.push(...definitions);
+      continue;
+    }
 
     const end = start + text.split('\n').length;
+    const continued = continuedFootnote(definitions[definitions.length - 1], token, start);
 
-    if (FOOTNOTE_DEFINITION.test(text)) blocks.push(...definitionBlocks(lines, start, end, FOOTNOTE_DEFINITION));
-    else blocks.push({ text, key: blockKey(text), start, end });
+    if (continued) {
+      blocks.push(...definitions.slice(0, -1), ...definitionBlocks(lines, continued.start, end, FOOTNOTE_DEFINITION));
+    } else {
+      blocks.push(...definitions);
+
+      if (FOOTNOTE_DEFINITION.test(text)) blocks.push(...definitionBlocks(lines, start, end, FOOTNOTE_DEFINITION));
+      else blocks.push({ text, key: blockKey(text), start, end });
+    }
   }
 
   blocks.push(...definitionBlocks(lines, covered, lines.length));
@@ -131,6 +152,40 @@ function splitBlocks(lines: string[], markdown: string): Block[] {
 /** The source lines [start, end) of each top-level block, 0-based: one per rich-text top-level node */
 export function sourceBlocks(markdown: string): Array<{ start: number; end: number }> {
   return splitBlocks(markdown.split('\n'), markdown).map(({ start, end }) => ({ start, end }));
+}
+
+/**
+ * Where each serialized block stands in the original: the block it keeps; for a run of edited
+ * blocks, the original blocks between the kept ones around the run, one each, when there are as
+ * many and none of them is kept elsewhere.
+ */
+function originalPlaces(entries: ReadonlyArray<{ index: number | undefined }>, originalCount: number): Array<number | undefined> {
+  const places = entries.map(({ index }) => index);
+  const kept = new Set(places.filter((index) => index !== undefined));
+  // The first original block after the last kept one, and the edited serialized blocks since
+  let slotStart = 0;
+  let run: number[] = [];
+
+  const placeRun = (slotEnd: number) => {
+    const slot = Array.from({ length: Math.max(0, slotEnd - slotStart) }, (_, i) => slotStart + i);
+
+    if (run.length && slot.length === run.length && !slot.some((block) => kept.has(block))) run.forEach((entry, i) => (places[entry] = slot[i]));
+    run = [];
+  };
+
+  entries.forEach(({ index }, i) => {
+    if (index === undefined) {
+      run.push(i);
+
+      return;
+    }
+
+    placeRun(index);
+    slotStart = index + 1;
+  });
+  placeRun(originalCount);
+
+  return places;
 }
 
 /**
@@ -158,19 +213,7 @@ export function preserveUnchangedBlocks(original: string, serialized: string): s
     return { text: index !== undefined ? originalBlocks[index].text : block.text, index, footnote: FOOTNOTE_DEFINITION.test(block.text) };
   });
 
-  const kept = new Set(entries.flatMap(({ index }) => (index === undefined ? [] : [index])));
-
-  // Where each serialized block stands in the original: the block it keeps, or for an edited block
-  // between two kept ones that are one original block apart, the edited one's place
-  const places = entries.map(({ index }, i) => {
-    if (index !== undefined) return index;
-
-    const place = (i > 0 ? (entries[i - 1].index ?? -2) : -1) + 1;
-    const next = entries[i + 1];
-    const fits = next ? next.index === place + 1 : place === originalBlocks.length - 1;
-
-    return place >= 0 && fits && !kept.has(place) ? place : undefined;
-  });
+  const places = originalPlaces(entries, originalBlocks.length);
 
   let output = '';
   entries.forEach(({ text, index, footnote }, i) => {

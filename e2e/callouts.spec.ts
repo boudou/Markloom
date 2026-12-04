@@ -1,6 +1,7 @@
 // GitHub callouts (#13, #211): "> [!NOTE]" and the four other types show as a coloured box with an
 // icon and a title in the Markdown preview and in rich text opened on its own. Rich text does it with
 // decorations, so the marker stays editable and the saved Markdown stays as written.
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectNoPreviewInRichText, seedText } from './fixtures';
 
 /** Each type's title and the colour of its box's left border (lib/callouts.ts, globals.css) */
@@ -126,8 +127,30 @@ test('saving callouts without edits leaves the file byte-identical @rich-text', 
   expect(await app.readFile('callouts.md')).toBe(seedText('callouts.md'));
 });
 
+/**
+ * Puts the browser's caret at the start of `body` in `box`, for a key pressed at once: the editor
+ * takes the caret from the browser a moment later, and the key must not act on the old one
+ */
+async function caretAtStartOf(page: Page, box: Locator, body: string): Promise<void> {
+  // Two frames for the editor to finish writing the click/End caret back, or it overwrites the one set below
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await box.evaluate((quote, text) => {
+    const walker = document.createTreeWalker(quote, NodeFilter.SHOW_TEXT);
+
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.textContent?.startsWith(text)) {
+        document.getSelection()?.collapse(node, 0);
+
+        return;
+      }
+    }
+
+    throw new Error(`no text starts with "${text}"`);
+  }, body);
+}
+
 // With a modifier, Backspace deletes a word (Ctrl, Alt on macOS) or to the line start (Cmd): it must
-// show the marker all the same (#220)
+// show the marker all the same (#220). On Windows Alt+Backspace is Undo instead (test below, #297)
 for (const { kind, marker, body, key } of [
   { kind: 'note', marker: '[!NOTE]', body: 'Note body.', key: 'Backspace' },
   { kind: 'caution', marker: '[!CAUTION]', body: 'Caution body, the marker on a paragraph of its own.', key: 'Backspace' },
@@ -137,26 +160,12 @@ for (const { kind, marker, body, key } of [
 ]) {
   test(`${key} at the start of a ${kind} body shows the marker instead of deleting it @rich-text`, async ({ app, page }) => {
     test.skip(app.editorMode !== 'wysiwyg', 'the marker is hidden only in rich text; in Markdown Backspace joins two visible lines');
+    test.skip(key === 'Alt+Backspace' && process.platform === 'win32', 'Alt+Backspace is Undo on Windows');
     const box = app.rendered().locator(`blockquote[data-callout="${kind}"]`);
     const before = await app.fileModified('callouts.md');
-    // The browser's caret at the start of the body, then Backspace at once: the editor takes the
-    // caret from the browser a moment later, and Backspace must not act on the old one
+
     await app.placeCursorAfter(body);
-    // Two frames for the editor to finish writing the click/End caret back, or it overwrites the one set below
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await box.evaluate((quote, text) => {
-      const walker = document.createTreeWalker(quote, NodeFilter.SHOW_TEXT);
-
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.textContent?.startsWith(text)) {
-          document.getSelection()?.collapse(node, 0);
-
-          return;
-        }
-      }
-
-      throw new Error(`no text starts with "${text}"`);
-    }, body);
+    await caretAtStartOf(page, box, body);
     await page.keyboard.press(key);
 
     // The hidden marker and its line break are still there, now shown as text with the box in place
@@ -170,3 +179,24 @@ for (const { kind, marker, body, key } of [
     expect(await app.readFile('callouts.md')).toBe(seedText('callouts.md'));
   });
 }
+
+// On Windows, Alt+Backspace is Undo and deletes nothing, so the callout leaves it to the editor,
+// as at the start of any paragraph: the marker stays hidden and the text as it was (#297)
+test('Alt+Backspace at the start of a callout body leaves the marker hidden on Windows @rich-text', async ({ app, page }) => {
+  test.skip(app.editorMode !== 'wysiwyg', 'the marker is hidden only in rich text');
+  test.skip(process.platform !== 'win32', 'Alt+Backspace is Undo only on Windows');
+  const body = 'Caution body, the marker on a paragraph of its own.';
+  const box = app.rendered().locator('blockquote[data-callout="caution"]');
+  const before = await app.fileModified('callouts.md');
+
+  await app.placeCursorAfter(body);
+  await caretAtStartOf(page, box, body);
+  await page.keyboard.press('Alt+Backspace');
+
+  await expect(box).toContainText(body);
+  await expect(box).not.toContainText('[!CAUTION]', { useInnerText: true });
+
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => app.fileModified('callouts.md')).toBeGreaterThan(before);
+  expect(await app.readFile('callouts.md')).toBe(seedText('callouts.md'));
+});

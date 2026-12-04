@@ -8,6 +8,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState } from '@milkdown/ki
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { Decoration, DecorationSet, type EditorView } from '@milkdown/kit/prose/view';
 import { CALLOUT_MARKER, calloutTitleHtml, type CalloutKind } from '@/lib/callouts';
+import { isWindows } from '@/lib/shortcuts';
 import { hasLiteralMarker, remarkCalloutMarkers } from './calloutMarkdown';
 
 interface Callout {
@@ -165,8 +166,9 @@ function caretOf(view: EditorView): number | undefined {
 // A DOM handler, so it runs before the keymaps' joinBackward. With a modifier too: Ctrl+Backspace
 // (Alt+ or Cmd+ on macOS) deletes a word or a line backward, which would take the marker just the
 // same, and in the marker-paragraph form join the body into the hidden marker paragraph (#220).
+// Except Alt+Backspace on Windows, which is Undo there and deletes nothing (#297).
 function revealMarkerOnBackspace(view: EditorView, event: KeyboardEvent): boolean {
-  if (event.key !== 'Backspace') return false;
+  if (event.key !== 'Backspace' || (isWindows && event.altKey)) return false;
   const caret = caretOf(view);
   const callout = caret === undefined ? undefined : hiddenMarkerBefore(view.state, caret);
 
