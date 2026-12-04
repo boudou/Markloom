@@ -137,8 +137,8 @@ function toggleLinePrefix(view: EditorView, action: MarkdownAction): void {
 }
 
 /**
- * The top-level block (paragraph, whole list, fence, quote) that overlaps a line. The source
- * parser is CommonMark, so a table is one Paragraph, which is the extent wanted here.
+ * The top-level block (paragraph, whole list, fence, quote, table) that overlaps a line. The
+ * source parser has GFM, so a table is one Table node, which is the extent wanted here.
  */
 function topLevelBlockAt(state: EditorState, line: Line): { from: number; to: number } | null {
   const tree = ensureSyntaxTree(state, line.to, 100) ?? syntaxTree(state);
