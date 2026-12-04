@@ -1,7 +1,14 @@
 // Syntax colours in code blocks (#212): rich text, opened on its own, colours the same languages
 // as the preview, keeps colouring as you type, and leaves unlabelled or unknown languages plain.
-import type { Locator } from '@playwright/test';
-import { test, expect, expectNoPreviewInRichText, type MarkloomApp } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, expectNoPreviewInRichText, FOLDER_NAME, type MarkloomApp } from './fixtures';
+
+declare global {
+  interface Window {
+    /** Durations (ms) of the rich-text highlight passes since counting started */
+    __e2eHighlightPasses?: number[];
+  }
+}
 
 /** The light palette's --hl-* colours in globals.css */
 const KEYWORD = 'rgb(175, 0, 219)';
@@ -18,6 +25,36 @@ function block(app: MarkloomApp, text: string): Locator {
 
 function color(locator: Locator): Promise<string> {
   return locator.evaluate((element) => getComputedStyle(element).color);
+}
+
+/** Counts the highlight plugin's full passes from now on: each is a `markloom:code-highlight` measure */
+async function countHighlightPasses(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const passes: number[] = [];
+
+    window.__e2eHighlightPasses = passes;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) if (entry.name === 'markloom:code-highlight') passes.push(entry.duration);
+    }).observe({ type: 'measure' });
+  });
+}
+
+function highlightPasses(page: Page): Promise<number[]> {
+  return page.evaluate(() => window.__e2eHighlightPasses ?? []);
+}
+
+/** Writes a new file into the test folder, as another program would */
+async function createFolderFile(page: Page, name: string, text: string): Promise<void> {
+  await page.evaluate(
+    async ([folderName, fileName, content]) => {
+      const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle(folderName);
+      const writable = await (await directory.getFileHandle(fileName, { create: true })).createWritable();
+
+      await writable.write(content);
+      await writable.close();
+    },
+    [FOLDER_NAME, name, text] as const
+  );
 }
 
 test.beforeEach(async ({ app }) => {
@@ -134,4 +171,72 @@ test('typing in a code block keeps its colours and the caret @code @editing', as
 
   await app.save();
   expect(await app.readFile('code.md')).toContain('```ts\nlet typing = 1;\nconst added = 2; // end\n```');
+});
+
+test('typing outside a code block runs no highlight pass (#276) @code @editing', async ({ app, page }) => {
+  test.skip(app.editorMode !== 'wysiwyg', 'the highlight plugin runs in rich text only; the preview colours code on its own render');
+
+  await expect(block(app, 'interface Owl').locator('.hljs-keyword')).toHaveText('interface');
+  await countHighlightPasses(page);
+
+  await app.placeCursorAfter('Code colours');
+  await page.keyboard.type(' and more');
+  await expect(app.rendered().locator('h1')).toHaveText('Code colours and more');
+  // Longer than the 150 ms catch-up, so a pass that was only delayed would have run
+  await page.waitForTimeout(500);
+  expect(await highlightPasses(page)).toEqual([]);
+
+  // The counter does count: an edit in a code block runs a pass
+  const typed = block(app, 'let typing');
+
+  await typed.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' // x');
+  await expect(typed.locator('.hljs-comment')).toHaveText('// x');
+  await expect.poll(async () => (await highlightPasses(page)).length).toBeGreaterThan(0);
+});
+
+test('a 500-line block keeps its colours through the deferred catch-up (#276) @code @editing', async ({ app, page }) => {
+  const lines = Array.from({ length: 500 }, (_, i) => `if (count > ${i}) { let hoot = 'hoo' + ${i}; } // line ${i}`);
+  const typedText = "const added = 'typed'; // added";
+
+  const fence = '```';
+
+  await createFolderFile(page, 'long-code.md', `# Long code\n\nBefore the block.\n\n${fence}ts\n${lines.join('\n')}\n${fence}\n\nAfter the block.\n`);
+  // Opening the folder again reads the new file into the tree
+  await page.keyboard.press('ControlOrMeta+Shift+O');
+  await app.openFile('long-code.md');
+
+  const long = block(app, '// line 0');
+  const last = long.locator('.hljs-comment', { hasText: /^\/\/ line 499$/ });
+
+  await expect(last).toHaveCount(1);
+
+  if (app.editorMode === 'split') await app.placeCursorAfter('// line 250');
+  else {
+    await long.locator('.hljs-comment', { hasText: /^\/\/ line 250$/ }).click();
+    await page.keyboard.press('End');
+  }
+
+  await countHighlightPasses(page);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(typedText);
+
+  await expect(long.locator('.hljs-keyword', { hasText: /^const$/ })).toHaveCount(1);
+  await expect(long.locator('.hljs-string', { hasText: /^'typed'$/ })).toHaveCount(1);
+  await expect(long.locator('.hljs-comment', { hasText: /^\/\/ added$/ })).toHaveCount(1);
+  await expect(long.locator('.hljs-comment')).toHaveCount(501);
+  // Positions mapped while typing stayed right: the last line is still a comment
+  await expect(last).toHaveCount(1);
+
+  if (app.editorMode !== 'wysiwyg') return;
+
+  const passes = await highlightPasses(page);
+
+  test.info().annotations.push({ type: 'highlight pass ms', description: passes.map((ms) => ms.toFixed(1)).join(', ') });
+  // Keystrokes mapped the colours (the deferral engaged) and the catch-up recoloured
+  expect(passes.length).toBeGreaterThan(0);
+  expect(passes.length).toBeLessThan(typedText.length + 1);
+
+  for (const ms of passes) expect(ms).toBeLessThan(250);
 });
