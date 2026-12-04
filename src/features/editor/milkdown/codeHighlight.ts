@@ -4,6 +4,7 @@
 import { $prose } from '@milkdown/kit/utils';
 import { Plugin, PluginKey, type Transaction } from '@milkdown/kit/prose/state';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
+import { AttrStep } from '@milkdown/kit/prose/transform';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { highlightTokens, isHighlighterReady, onHighlighterReady, type HighlightToken } from '@/features/syntax-highlight';
 import { fenceLanguage } from '@/lib/markdown';
@@ -17,8 +18,8 @@ interface MatchRange {
 
 interface HighlightState {
   decorations: DecorationSet;
-  /** Scope spans (one per run and scope level) in the whole document */
-  runs: number;
+  /** Scope spans (one per run piece and scope level) in the whole document */
+  decorationCount: number;
   /** Mapped rather than recomputed: a catch-up pass is due */
   stale: boolean;
   /** The find matches on screen, whose edges cut the runs */
@@ -37,7 +38,7 @@ function blockTokens(node: ProseNode): HighlightToken[] {
 
   if (cached) return cached;
 
-  const tokens = highlightTokens(node.textContent, fenceLanguage(node.attrs.language || ''));
+  const tokens = highlightTokens(node.textContent, fenceLanguage(node.attrs.language));
 
   // Before the grammars load every block is plain; don't remember that
   if (isHighlighterReady()) tokenCache.set(node, tokens);
@@ -45,12 +46,18 @@ function blockTokens(node: ProseNode): HighlightToken[] {
   return tokens;
 }
 
-// Above this many runs in the document, re-colouring on every keystroke lags (highlight.js over a
+// Above this many decorations in the document, re-colouring on every keystroke lags (highlight.js over a
 // large block, then the browser restyling thousands of spans): edits map the colours they have,
 // and a full pass catches up once typing pauses.
-const DEFER_ABOVE_RUNS = 2000;
+const DEFER_ABOVE_DECORATIONS = 2000;
 
 const CATCH_UP_DELAY_MS = 150;
+
+// Every full pass shows as this User Timing measure (DevTools Performance > Timings; the e2e
+// tests count them). Only the latest entry is kept, so the timeline buffer doesn't grow.
+const PASS_MEASURE = 'markloom:code-highlight';
+
+const PASS_START = 'markloom:code-highlight-start';
 
 /**
  * Every code block's runs as one set. Built afresh: only a changed block runs highlight.js
@@ -62,13 +69,16 @@ const CATCH_UP_DELAY_MS = 150;
  * after the cut the outer scope would wrap closest to the text and its colour would win.
  */
 function fullPass(doc: ProseNode, matches: MatchRange[]): HighlightState {
+  performance.mark(PASS_START);
+
   const decorations: Decoration[] = [];
   const edges = matches.flatMap((match) => [match.from, match.to]).sort((a, b) => a - b);
   // Runs come in document order, so an edge before the current run is never needed again
   let nextEdge = 0;
 
   doc.descendants((node, pos) => {
-    if (node.type.name !== 'code_block') return true;
+    // Code blocks sit among blocks, never inside inline content
+    if (node.type.name !== 'code_block') return !node.isTextblock;
 
     for (const token of blockTokens(node)) {
       const from = pos + 1 + token.from;
@@ -99,13 +109,57 @@ function fullPass(doc: ProseNode, matches: MatchRange[]): HighlightState {
     return false;
   });
 
-  return {
+  const state: HighlightState = {
     decorations: DecorationSet.create(doc, decorations),
-    runs: decorations.length,
+    decorationCount: decorations.length,
     stale: false,
     matches,
     plain: !isHighlighterReady(),
   };
+
+  performance.clearMeasures(PASS_MEASURE);
+  performance.measure(PASS_MEASURE, PASS_START);
+  performance.clearMarks(PASS_START);
+
+  return state;
+}
+
+function hasCodeBlock(doc: ProseNode, from: number, to: number): boolean {
+  let found = false;
+
+  doc.nodesBetween(from, to, (node) => {
+    if (found) return false;
+
+    if (node.type.name === 'code_block') found = true;
+
+    return !found && !node.isTextblock;
+  });
+
+  return found;
+}
+
+/**
+ * Whether a step of the transaction changes a code block's text or language. Steps with an
+ * empty map (marks, attributes) change no text, and code blocks take no marks; a language
+ * change is an attribute step, so it is checked on its own.
+ */
+function touchesCodeBlock(tr: Transaction): boolean {
+  return tr.steps.some((step, index) => {
+    const before = tr.docs[index];
+
+    if (step instanceof AttrStep) return before.nodeAt(step.pos)?.type.name === 'code_block';
+
+    const after = index + 1 < tr.docs.length ? tr.docs[index + 1] : tr.doc;
+    let touched = false;
+
+    step.getMap().forEach((oldStart, oldEnd, newStart, newEnd) => {
+      if (touched) return;
+
+      touched = hasCodeBlock(before, oldStart, oldEnd) || hasCodeBlock(after, newStart, newEnd);
+    });
+
+    return touched;
+  });
 }
 
 /** Matches follow an edit as their highlights do: inline decorations, so neither end grows */
@@ -137,15 +191,20 @@ export const codeHighlight = $prose(
 
           const matches = mapMatches(previous.matches, tr);
 
-          if (previous.runs <= DEFER_ABOVE_RUNS) return fullPass(tr.doc, matches);
-
-          return {
+          const mapped = (stale: boolean): HighlightState => ({
             decorations: previous.decorations.map(tr.mapping, tr.doc),
-            runs: previous.runs,
-            stale: true,
+            decorationCount: previous.decorationCount,
+            stale,
             matches,
             plain: previous.plain,
-          };
+          });
+
+          // No code changed: the colours only move (a catch-up still due stays due)
+          if (!touchesCodeBlock(tr)) return mapped(previous.stale);
+
+          if (previous.decorationCount <= DEFER_ABOVE_DECORATIONS) return fullPass(tr.doc, matches);
+
+          return mapped(true);
         },
       },
       props: {
