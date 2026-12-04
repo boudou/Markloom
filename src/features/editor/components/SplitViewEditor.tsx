@@ -19,6 +19,7 @@ import { useImageDrop } from '@/features/image-drop';
 import { useSyncScroll } from '@/features/sync-scroll';
 import { markloomEditorTheme, markloomHighlight } from '../codemirror/theme';
 import { markdownKeymap, editingKeymap, linkUrlStep, runMarkdownAction, insertSnippet } from '../codemirror/commands';
+import { tableKeymap } from '../codemirror/table';
 import { useLineRequest } from '../codemirror/useLineRequest';
 import { useEditorFocusRequest } from '../hooks/useEditorFocusRequest';
 import { diagramErrorLines, diagramErrorTheme, setDiagramErrorLines } from '../codemirror/diagramErrors';
@@ -99,6 +100,7 @@ export function SplitViewEditor({ onCommands, onFormatState }: SplitViewEditorPr
       markloomHighlight,
       markdownKeymap,
       linkUrlStep,
+      tableKeymap,
       editingKeymap,
       htmlPaste,
       markdownPairs,
@@ -174,9 +176,9 @@ export function SplitViewEditor({ onCommands, onFormatState }: SplitViewEditorPr
 
   return (
     <div className="h-full flex flex-col">
-      {/* Tab indents inside the editor; tell keyboard users how to move on */}
+      {/* Tab indents (or moves between table cells) inside the editor; tell keyboard users how to move on */}
       <p id="editor-tab-hint" className="sr-only">
-        Tab inserts indentation. To move focus out of the editor, press Escape, then Tab.
+        Tab inserts indentation, or moves to the next cell in a table. To move focus out of the editor, press Escape, then Tab.
       </p>
 
       <div ref={containerRef} className="flex-1 flex overflow-hidden">

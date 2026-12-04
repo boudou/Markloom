@@ -66,10 +66,10 @@
     "src/lib/useRovingToolbar.ts": ["@editing", "@insert"],
 
     "src/features/auto-save/**": ["@settings", "@documents"],
-    "src/features/editor/codemirror/**": ["@editing", "@insert", "@diagrams", "@math"],
-    "src/features/editor/milkdown/**": ["@rich-text", "@editing", "@insert", "@math", "@parity", "@code", "@diagrams", "@images"],
+    "src/features/editor/codemirror/**": ["@editing", "@insert", "@diagrams", "@math", "@tables"],
+    "src/features/editor/milkdown/**": ["@rich-text", "@editing", "@insert", "@math", "@parity", "@code", "@diagrams", "@images", "@tables"],
     "src/features/editor/focusToggle.ts": ["@editing"],
-    "src/features/editor/components/**": ["@editing", "@insert", "@rich-text", "@documents", "@parity"],
+    "src/features/editor/components/**": ["@editing", "@insert", "@rich-text", "@documents", "@parity", "@tables"],
     "src/features/editor/components/MarkdownPreview.tsx": ["@diagrams", "@math", "@images", "@code"],
     "src/features/editor/components/MermaidEditor.tsx": ["@diagrams"],
     "src/features/editor/components/RichTextEditor.tsx": ["@diagrams", "@images"],
