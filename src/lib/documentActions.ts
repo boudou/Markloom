@@ -15,7 +15,7 @@ import {
   type DetachedDocuments,
 } from '@/features/file-tree/api/fileSystem';
 import { forgetHandle } from '@/features/file-tree/api/handleStore';
-import { diskAllowsSave, pauseDiskChecks } from '@/lib/diskChanges';
+import { diskAllowsSave, whileSaving } from '@/lib/diskChanges';
 import { errorMessage } from '@/lib/utils';
 
 function suggestedFileName(name: string): string {
@@ -143,7 +143,7 @@ export async function saveTab(
   flushEditorEdits();
   const tabs = useTabsStore.getState();
   const tab = selectTab(tabs, tabId);
-  // Read once, before any await: text typed during the write must stay unsaved
+  // Read once, before any await (and before waiting for an earlier save): text typed meanwhile must stay unsaved
   const content = selectTabContent(tabs, tabId);
 
   if (!tab) return false;
@@ -152,9 +152,9 @@ export async function saveTab(
     const path = tab.path;
 
     try {
-      const written = await pauseDiskChecks(tabId, async () => {
-        // Another program changed the file: the disk-change dialog asks instead, so it is the message
-        if (!(await diskAllowsSave(tabId, path, tab.originalContent, content))) return false;
+      const written = await whileSaving(tabId, async () => {
+        // Another program changed the file (the disk-change dialog asks instead, so it is the message), or the tab moved to another file
+        if (!(await diskAllowsSave(tabId, path, content))) return false;
 
         await writeFile(path, content);
         // The user may have kept typing during the write: only what was written counts as saved

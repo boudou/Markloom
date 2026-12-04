@@ -8,7 +8,11 @@ import { readFile, readFileVersion } from '@/features/file-tree/api/fileSystem';
 import { flushEditorEdits, useUiStore } from '@/stores/uiStore';
 
 export interface DiskConflict {
+  /** Kept when a newer disk text replaces the entry; a later conflict on the same tab gets a new one */
+  id: number;
   tabId: string;
+  /** The file the question is about: the conflict is dropped once the tab points at another */
+  path: string;
   diskContent: string;
 }
 
@@ -23,20 +27,29 @@ const knownVersions = new Map<string, string>();
 // Tabs with a check in flight: a focus and a poll at once must not reload twice
 const checking = new Set<string>();
 
-// Tabs being written now, with how many writes: a desktop write truncates first, so a check mid-write reads half a file
-const paused = new Map<string, number>();
+// The last in-place save queued for each tab (the stored promise never rejects). Saves of one tab run one at a
+// time, so each checks the disk against the text the one before it wrote. A tab in here is not checked: a desktop
+// write truncates first, so a check mid-write reads half a file.
+const saving = new Map<string, Promise<void>>();
 
 let started = false;
 
-function raiseConflict(tabId: string, diskContent: string): void {
+let nextConflictId = 1;
+
+function raiseConflict(tabId: string, path: string, diskContent: string): void {
   const { conflicts } = useDiskChanges.getState();
   const index = conflicts.findIndex((c) => c.tabId === tabId);
 
   if (index === -1) {
-    useDiskChanges.setState({ conflicts: [...conflicts, { tabId, diskContent }] });
+    useDiskChanges.setState({ conflicts: [...conflicts, { id: nextConflictId++, tabId, path, diskContent }] });
   } else {
-    useDiskChanges.setState({ conflicts: conflicts.map((c, i) => (i === index ? { tabId, diskContent } : c)) });
+    useDiskChanges.setState({ conflicts: conflicts.map((c, i) => (i === index ? { ...c, path, diskContent } : c)) });
   }
+}
+
+/** Whether the tab is still open on the file the conflict is about */
+function conflictStands(conflict: DiskConflict): boolean {
+  return selectTab(useTabsStore.getState(), conflict.tabId)?.path === conflict.path;
 }
 
 function takeConflict(tabId: string): DiskConflict | undefined {
@@ -65,7 +78,7 @@ function reloadTab(tabId: string, path: string, content: string): void {
 async function checkTab(tabId: string): Promise<void> {
   const path = selectTab(useTabsStore.getState(), tabId)?.path;
 
-  if (!path || checking.has(tabId) || paused.has(tabId)) return;
+  if (!path || checking.has(tabId) || saving.has(tabId)) return;
 
   checking.add(tabId);
 
@@ -84,6 +97,9 @@ async function checkTab(tabId: string): Promise<void> {
       return;
     }
 
+    // A save's check may have asked about this version while this one was reading
+    if (knownVersions.get(path) === version) return;
+
     knownVersions.set(path, version);
 
     // Decide on fresh state: the user may have typed during the reads, and rich text holds edits back
@@ -92,7 +108,7 @@ async function checkTab(tabId: string): Promise<void> {
     const state = useTabsStore.getState();
     const tab = selectTab(state, tabId);
 
-    if (!tab || tab.path !== path || paused.has(tabId) || disk === tab.originalContent) return;
+    if (!tab || tab.path !== path || saving.has(tabId) || disk === tab.originalContent) return;
 
     if (disk === selectTabContent(state, tabId)) {
       // The file now holds exactly the open text
@@ -102,7 +118,7 @@ async function checkTab(tabId: string): Promise<void> {
     }
 
     if (tab.isDirty) {
-      raiseConflict(tabId, disk);
+      raiseConflict(tabId, path, disk);
     } else {
       reloadTab(tabId, path, disk);
     }
@@ -125,12 +141,12 @@ export function startDiskChecks(): void {
     if (document.visibilityState === 'visible') checkAllTabs();
   });
 
-  // A closed tab's conflict has nothing left to ask about
+  // A closed tab's conflict, or one whose tab now points at another file (Save As, a folder change), has nothing left to ask about
   useTabsStore.subscribe((state, prev) => {
     if (state.tabs === prev.tabs) return;
 
     const { conflicts } = useDiskChanges.getState();
-    const open = conflicts.filter((c) => selectTab(state, c.tabId));
+    const open = conflicts.filter((c) => selectTab(state, c.tabId)?.path === c.path);
 
     if (open.length !== conflicts.length) useDiskChanges.setState({ conflicts: open });
   });
@@ -145,16 +161,15 @@ export function startDiskChecks(): void {
 /** Drops the open text and loads the version on disk */
 export function reloadFromDisk(tabId: string): void {
   const conflict = takeConflict(tabId);
-  const path = selectTab(useTabsStore.getState(), tabId)?.path;
 
-  if (conflict && path) reloadTab(tabId, path, conflict.diskContent);
+  if (conflict && conflictStands(conflict)) reloadTab(tabId, conflict.path, conflict.diskContent);
 }
 
 /** Keeps the open text, still unsaved; the next save replaces the file without asking */
 export function keepMyVersion(tabId: string): void {
   const conflict = takeConflict(tabId);
 
-  if (conflict && selectTab(useTabsStore.getState(), tabId)) useTabsStore.getState().markTabSaved(tabId, conflict.diskContent);
+  if (conflict && conflictStands(conflict)) useTabsStore.getState().markTabSaved(tabId, conflict.diskContent);
 }
 
 /** Decides nothing: the tab stays as it is and the next save asks again */
@@ -166,37 +181,48 @@ export function hasDiskConflict(tabId: string): boolean {
   return useDiskChanges.getState().conflicts.some((c) => c.tabId === tabId);
 }
 
-/** False (and the conflict raised) when the file's text is neither `expected` nor `content`; true when it can't be read */
-export async function diskAllowsSave(tabId: string, path: string, expected: string, content: string): Promise<boolean> {
+/**
+ * False when the tab is no longer on `path`, or (and the conflict raised) when the file's text is neither the tab's
+ * saved text nor `content`; true when it can't be read. Reads the tab when called, so run it inside `whileSaving`.
+ */
+export async function diskAllowsSave(tabId: string, path: string, content: string): Promise<boolean> {
+  const tab = selectTab(useTabsStore.getState(), tabId);
+
+  if (!tab || tab.path !== path) return false;
+
+  let version: string;
   let disk: string;
 
   try {
+    version = await readFileVersion(path);
     disk = await readFile(path);
   } catch {
     // Deleted or moved: saving recreates it, as before
     return true;
   }
 
-  if (disk === expected || disk === content) return true;
+  if (disk === tab.originalContent || disk === content) return true;
 
-  raiseConflict(tabId, disk);
+  // This version has been asked about: the poll must not ask again once the dialog is dismissed
+  knownVersions.set(path, version);
+  raiseConflict(tabId, path, disk);
 
   return false;
 }
 
-/** Runs `run` with checks of this tab skipped: a desktop write truncates first, so a check mid-write reads half a file */
-export async function pauseDiskChecks<T>(tabId: string, run: () => Promise<T>): Promise<T> {
-  paused.set(tabId, (paused.get(tabId) ?? 0) + 1);
+/** Runs `run` once the tab's earlier in-place saves have settled, whatever their result; checks of the tab wait until the last queued save settles */
+export function whileSaving<T>(tabId: string, run: () => Promise<T>): Promise<T> {
+  const result = (saving.get(tabId) ?? Promise.resolve()).then(run);
 
-  try {
-    return await run();
-  } finally {
-    const count = (paused.get(tabId) ?? 1) - 1;
+  const settled = result.then(
+    () => undefined,
+    () => undefined
+  );
 
-    if (count > 0) {
-      paused.set(tabId, count);
-    } else {
-      paused.delete(tabId);
-    }
-  }
+  saving.set(tabId, settled);
+  void settled.then(() => {
+    if (saving.get(tabId) === settled) saving.delete(tabId);
+  });
+
+  return result;
 }
