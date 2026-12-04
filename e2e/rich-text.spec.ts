@@ -145,6 +145,44 @@ test.describe('keys right after a click', () => {
     expect(await app.readFile('math.md')).toBe(seedText('math.md').replace('Escaped \\$y$ stays text.\n', 'Escaped \\$y$ stays text.\n\nNext\n'));
   });
 
+  // 20 ms after the editor takes focus, ProseMirror put the browser's selection back at the caret
+  // from before when it had not heard of the click yet, and Enter acted there (#296)
+  test('Enter right after the first click into the unfocused editor splits the clicked paragraph (#296) @rich-text @editing', async ({ app, page }) => {
+    await app.openFile('references.md');
+    // A caret the editor knows, away from the paragraph clicked below
+    await app.placeCursorAfter('References');
+    // Focus leaves the editor for the document's tab
+    await app.tab('references.md').click();
+    await expect(app.editingSurface()).not.toBeFocused();
+
+    const line = app.editingSurface().locator(app.editorMode === 'wysiwyg' ? 'p' : '.cm-line', { hasText: 'Last paragraph.' });
+    const box = await line.boundingBox();
+
+    if (!box) throw new Error('The paragraph is not laid out');
+
+    // Just past the end of the text: the line spans the editor, and in Markdown mode its right
+    // edge is under the divider
+    const textEnd = await line.evaluate((element) => {
+      const range = document.createRange();
+
+      range.selectNodeContents(element);
+
+      return range.getBoundingClientRect().right - element.getBoundingClientRect().left;
+    });
+
+    await line.click({ position: { x: textEnd + 1, y: box.height / 2 } });
+    // A busy page: the timers the editor set when it took focus run before the key arrives
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Next');
+    await app.save();
+
+    // Enter starts a new paragraph in rich text, a new line in the source
+    const split = app.editorMode === 'wysiwyg' ? '\n\n' : '\n';
+
+    expect(await app.readFile('references.md')).toBe(seedText('references.md').replace('Last paragraph.\n', `Last paragraph.${split}Next\n`));
+  });
+
   // The HTML plugin's own Enter handler opens a selected node's source; it must see the click first
   test('Enter after clicking away from a selected HTML block splits the clicked paragraph (#220) @rich-text', async ({ app, page }) => {
     test.skip(app.editorMode !== 'wysiwyg', 'Raw HTML is a node of its own only in rich text');
