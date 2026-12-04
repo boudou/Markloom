@@ -7,6 +7,7 @@ import { errorMessage } from '@/lib/utils';
 import { refreshImages } from '../utils/previewImages';
 import { showDocumentMedia } from '../utils/documentMedia';
 import { showDocumentImage } from '../utils/documentImages';
+import { MARKDOWN_SRC } from '../utils/imageMarkers';
 import { isAbsoluteUrl, resolveRelativePath, splitHash } from '@/lib/documentPath';
 
 // Linked files that open in a window, by extension, with the type they open as. The type never
@@ -129,8 +130,8 @@ export function useDocumentLinks(
     // A new render's imgs carry the address from the HTML. One already shown has an object URL or
     // no src, so after Save As it resolves again from the address it keeps. Any image that fails
     // to load (remote 404, bad data URL, a file that won't decode) gets a readable placeholder.
-    container.querySelectorAll<HTMLImageElement>('img[src], img[data-markdown-src]').forEach((img) => {
-      const src = img.dataset.markdownSrc ?? img.getAttribute('src') ?? '';
+    container.querySelectorAll<HTMLImageElement>(`img[src], img[${MARKDOWN_SRC}]`).forEach((img) => {
+      const src = img.getAttribute(MARKDOWN_SRC) ?? img.getAttribute('src') ?? '';
       showDocumentImage(img, src, img.alt || src, activeFilePath);
     });
   }, [containerRef, html, activeFilePath, resolveImages]);

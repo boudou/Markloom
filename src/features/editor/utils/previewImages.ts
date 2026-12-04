@@ -3,6 +3,7 @@
 // checked once on its next use (refreshImages checks the ones on screen right away). An image that
 // couldn't be read stays in the page, hidden beside a `.missing-image` box, so a focus re-checks it too.
 import { fileVersion, readChangedFile, readFileBlob } from '@/features/file-tree/api/fileSystem';
+import { IMAGE_PATH } from './imageMarkers';
 
 interface CachedImage {
   url: string;
@@ -81,12 +82,12 @@ export async function documentFileUrl(path: string): Promise<string> {
  * meanwhile.
  */
 export async function showImage(img: HTMLImageElement, path: string, onMissing: () => void): Promise<void> {
-  img.dataset.imagePath = path;
+  img.setAttribute(IMAGE_PATH, path);
 
   try {
     const { url } = await imageFor(path);
 
-    if (img.dataset.imagePath !== path) return;
+    if (img.getAttribute(IMAGE_PATH) !== path) return;
 
     // A box with this URL: the file wouldn't decode (the rule beside markImageMissing)
     if (img.src === url && isImageMarkedMissing(img)) {
@@ -98,7 +99,7 @@ export async function showImage(img: HTMLImageElement, path: string, onMissing: 
     clearImageMissing(img);
     img.src = url;
   } catch {
-    if (img.dataset.imagePath !== path) return;
+    if (img.getAttribute(IMAGE_PATH) !== path) return;
 
     // Drops the last file's URL (or the preview's relative src, hidden behind the box anyway), which
     // keeps the rule beside markImageMissing true
@@ -179,8 +180,8 @@ export function clearImageMissing(img: HTMLImageElement): void {
 
 /** Re-reads the images shown in `container` whose files changed, and the missing ones. */
 export function refreshImages(container: HTMLElement): void {
-  container.querySelectorAll<HTMLImageElement>('img[data-image-path]').forEach((img) => {
-    const path = img.dataset.imagePath;
+  container.querySelectorAll<HTMLImageElement>(`img[${IMAGE_PATH}]`).forEach((img) => {
+    const path = img.getAttribute(IMAGE_PATH);
 
     if (!path || !images.has(path)) return;
 
@@ -188,7 +189,7 @@ export function refreshImages(container: HTMLElement): void {
       ({ url }) => {
         // Same URL: the file is unchanged, so an img that wouldn't decode keeps its box (the rule
         // beside markImageMissing)
-        if (img.dataset.imagePath !== path || img.src === url) return;
+        if (img.getAttribute(IMAGE_PATH) !== path || img.src === url) return;
 
         clearImageMissing(img);
         img.src = url;
