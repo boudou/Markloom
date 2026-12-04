@@ -46,8 +46,9 @@ export default defineConfig<EditorOptions>({
       timeout: 600_000,
     },
     {
-      // The web version's analytics exist only in a build with an ID (web.spec.ts)
-      command: `${build('npx vite build --outDir dist-analytics --emptyOutDir')}npx vite preview --outDir dist-analytics --port ${ANALYTICS_PORT} --strictPort`,
+      // The web version's analytics exist only in a build with an ID (web.spec.ts). Its own mode
+      // keeps Vite's one-process-per-project lock from refusing the second build and preview.
+      command: `${build('npx vite build --mode analytics --outDir dist-analytics --emptyOutDir')}npx vite preview --mode analytics --outDir dist-analytics --port ${ANALYTICS_PORT} --strictPort`,
       env: { VITE_GA_ID: ANALYTICS_ID },
       url: appURL(ANALYTICS_PORT),
       reuseExistingServer: !process.env.CI,
