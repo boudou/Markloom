@@ -13,6 +13,7 @@ import {
   writeFile,
   documentName,
   renameEntry,
+  deleteEntry,
   documentKey,
   type DetachedDocuments,
   type EntryKind,
@@ -168,6 +169,32 @@ export async function renameDocumentPath(from: string, to: string, kind: EntryKi
     }
 
     return result;
+  });
+}
+
+/**
+ * Deletes a file or folder of the open folder for good. Tabs open on it, or under it, stay open with their
+ * text, unsaved and without a file. Resolves to how many; throws when the delete fails.
+ */
+export async function deleteDocumentPath(path: string, kind: EntryKind): Promise<number> {
+  // Held-back rich-text edits reach the store first, so forgetTabFile sees the text the tab really holds
+  flushEditorEdits();
+  const affected = useTabsStore.getState().tabs.flatMap((t) => (t.path && isAtOrUnder(t.path, path) ? [t.id] : []));
+
+  // A save running now finishes first; one queued meanwhile finds its tab without the path and can't recreate the file
+  return whileSavingAll(affected, async () => {
+    await deleteEntry(path, kind);
+    const store = useTabsStore.getState();
+    let left = 0;
+
+    for (const tab of store.tabs) {
+      if (!tab.path || !isAtOrUnder(tab.path, path)) continue;
+
+      store.forgetTabFile(tab.id);
+      left += 1;
+    }
+
+    return left;
   });
 }
 

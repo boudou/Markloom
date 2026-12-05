@@ -215,3 +215,15 @@ test('New folder from a folder row creates inside it @desktop @documents', async
   await expect.poll(() => createCalls(page)).toEqual([{ call: 'createFolder', path: `${ROOT}/sub/more` }]);
   await expect(app.treeItem('sub').locator('xpath=following-sibling::*').getByRole('button', { name: 'more', exact: true })).toBeVisible();
 });
+
+test('a desktop row offers no Delete yet, and the Delete key does nothing on it (#285) @desktop @documents', async ({ app, page }) => {
+  await app.treeItem('a.md').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'New file…' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Delete…/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await app.treeItem('a.md').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(app.treeItem('a.md')).toBeVisible();
+});
