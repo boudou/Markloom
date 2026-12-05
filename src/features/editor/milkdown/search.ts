@@ -18,9 +18,21 @@ function highlightMeta(tr: Transaction): HighlightMeta | undefined {
   return tr.getMeta(key) as HighlightMeta | undefined;
 }
 
-/** The matches `tr` highlights, when it sets them (code highlighting cuts its runs at their edges) */
-export function highlightedMatches(tr: Transaction): SearchMatch[] | undefined {
-  return highlightMeta(tr)?.matches;
+/** Whether `tr` sets new find highlights (code highlighting cuts its runs at their edges) */
+export function setsFindHighlights(tr: Transaction): boolean {
+  return highlightMeta(tr) !== undefined;
+}
+
+/**
+ * Both ends of every find highlight in `state`, ascending. Empty while the search plugin's state
+ * isn't computed yet: a plugin reading this from the state its own `apply` builds must come after
+ * the search plugin, since ProseMirror applies plugin states in plugin order.
+ */
+export function findMatchEdges(state: EditorState): number[] {
+  const highlights = key.getState(state)?.find() ?? [];
+
+  // find() returns decorations in tree order, not sorted across the document
+  return highlights.flatMap((highlight) => [highlight.from, highlight.to]).sort((a, b) => a - b);
 }
 
 const docChanges = createDocChangeListeners<EditorView>();

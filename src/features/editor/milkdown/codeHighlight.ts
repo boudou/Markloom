@@ -8,13 +8,7 @@ import { AttrStep } from '@milkdown/kit/prose/transform';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { highlightTokens, isHighlighterReady, onHighlighterReady, type HighlightToken } from '@/features/syntax-highlight';
 import { fenceLanguage } from '@/lib/markdown';
-import { highlightedMatches } from './search';
-
-/** Where a find match sits in the document */
-interface MatchRange {
-  from: number;
-  to: number;
-}
+import { findMatchEdges, setsFindHighlights } from './search';
 
 interface HighlightState {
   decorations: DecorationSet;
@@ -22,8 +16,6 @@ interface HighlightState {
   decorationCount: number;
   /** Mapped rather than recomputed: a catch-up pass is due */
   stale: boolean;
-  /** The find matches on screen, whose edges cut the runs */
-  matches: MatchRange[];
   /** Built before the grammars loaded, so every block is plain */
   plain: boolean;
 }
@@ -59,51 +51,69 @@ const PASS_MEASURE = 'markloom:code-highlight';
 
 const PASS_START = 'markloom:code-highlight-start';
 
+/** Index of the first edge after `position` in the ascending `edges` */
+function firstEdgeAfter(edges: number[], position: number): number {
+  let low = 0;
+  let high = edges.length;
+
+  while (low < high) {
+    const middle = (low + high) >> 1;
+
+    if (edges[middle] <= position) low = middle + 1;
+    else high = middle;
+  }
+
+  return low;
+}
+
 /**
- * Every code block's runs as one set. Built afresh: only a changed block runs highlight.js
- * again (the others come from the cache), and a fresh set is far cheaper than removing and
- * re-adding a large block's decorations in the old one.
- *
- * Runs are cut at the edges of find matches (#277). ProseMirror splits a run that a match
- * partly overlaps by itself, but it puts the pieces of the run's levels back in reverse order:
- * after the cut the outer scope would wrap closest to the text and its colour would win.
+ * One run's scope spans, cut at every find-match edge inside it (#277). ProseMirror splits a run
+ * that a match partly overlaps by itself, but it puts the pieces of the run's levels back in
+ * reverse order: after the cut the outer scope would wrap closest to the text and its colour win.
  */
-function fullPass(doc: ProseNode, matches: MatchRange[]): HighlightState {
+function runDecorations(from: number, to: number, scopes: string[], edges: number[]): Decoration[] {
+  const decorations: Decoration[] = [];
+  let pieceFrom = from;
+
+  for (let edge = firstEdgeAfter(edges, from); pieceFrom < to; edge++) {
+    const pieceTo = edge < edges.length && edges[edge] < to ? edges[edge] : to;
+
+    // Two matches side by side share an edge
+    if (pieceTo === pieceFrom) continue;
+
+    // One span per scope, as the preview nests them, so the inner scope's colour wins and
+    // descendant rules (`.hljs-meta .hljs-keyword`) match. Every level of a piece covers the
+    // same range, and ProseMirror wraps text in same-range decorations in array order, the first
+    // closest to the text: so the innermost scope goes first.
+    for (let level = scopes.length - 1; level >= 0; level--) {
+      decorations.push(Decoration.inline(pieceFrom, pieceTo, { nodeName: 'span', class: scopes[level] }));
+    }
+
+    pieceFrom = pieceTo;
+  }
+
+  return decorations;
+}
+
+/**
+ * Every code block's runs as one set, cut at the find-match `edges` (ascending). Built afresh:
+ * only a changed block runs highlight.js again (the others come from the cache), and a fresh set
+ * is far cheaper than removing and re-adding a large block's decorations in the old one.
+ *
+ * The search plugin comes first, so where a match and a piece cover the same range the match's
+ * span sits innermost, inside the scope spans: the token keeps its colour under the match.
+ */
+function fullPass(doc: ProseNode, edges: number[]): HighlightState {
   performance.mark(PASS_START);
 
   const decorations: Decoration[] = [];
-  const edges = matches.flatMap((match) => [match.from, match.to]).sort((a, b) => a - b);
-  // Runs come in document order, so an edge before the current run is never needed again
-  let nextEdge = 0;
 
   doc.descendants((node, pos) => {
     // Code blocks sit among blocks, never inside inline content
     if (node.type.name !== 'code_block') return !node.isTextblock;
 
     for (const token of blockTokens(node)) {
-      const from = pos + 1 + token.from;
-      const to = pos + 1 + token.to;
-
-      while (nextEdge < edges.length && edges[nextEdge] <= from) nextEdge++;
-
-      let pieceFrom = from;
-
-      for (let edge = nextEdge; pieceFrom < to; edge++) {
-        const pieceTo = edge < edges.length && edges[edge] < to ? edges[edge] : to;
-
-        // Two matches side by side share an edge
-        if (pieceTo === pieceFrom) continue;
-
-        // One span per scope, as the preview nests them, so the inner scope's colour wins and
-        // descendant rules (`.hljs-meta .hljs-keyword`) match. Every level of a piece covers
-        // the same range, and ProseMirror wraps text in same-range decorations in array order,
-        // the first closest to the text: so the innermost scope goes first.
-        for (let level = token.scopes.length - 1; level >= 0; level--) {
-          decorations.push(Decoration.inline(pieceFrom, pieceTo, { nodeName: 'span', class: token.scopes[level] }));
-        }
-
-        pieceFrom = pieceTo;
-      }
+      decorations.push(...runDecorations(pos + 1 + token.from, pos + 1 + token.to, token.scopes, edges));
     }
 
     return false;
@@ -113,7 +123,6 @@ function fullPass(doc: ProseNode, matches: MatchRange[]): HighlightState {
     decorations: DecorationSet.create(doc, decorations),
     decorationCount: decorations.length,
     stale: false,
-    matches,
     plain: !isHighlighterReady(),
   };
 
@@ -162,47 +171,45 @@ function touchesCodeBlock(tr: Transaction): boolean {
   });
 }
 
-/** Matches follow an edit as their highlights do: inline decorations, so neither end grows */
-function mapMatches(matches: MatchRange[], tr: Transaction): MatchRange[] {
-  return matches.flatMap((match) => {
-    const from = tr.mapping.map(match.from, 1);
-    const to = tr.mapping.map(match.to, -1);
-
-    return from < to ? [{ from, to }] : [];
-  });
+function sameEdges(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((edge, index) => edge === b[index]);
 }
 
+// Reads the find matches from the search plugin's state in the new state, which the search plugin
+// has already mapped through the transaction: so it must come after searchPlugin in the editor.
 export const codeHighlight = $prose(
   () =>
     new Plugin<HighlightState>({
       key: codeHighlightKey,
       state: {
         init: (_config, state) => fullPass(state.doc, []),
-        apply: (tr, previous) => {
-          const found = highlightedMatches(tr);
+        apply: (tr, previous, oldState, newState) => {
+          // Grammars arrived, or the deferred catch-up
+          if (tr.getMeta(codeHighlightKey)) return fullPass(tr.doc, findMatchEdges(newState));
 
-          // New find highlights: cut the runs where the new matches are (nothing to do while
-          // there are none, before or after)
-          if (found && (found.length > 0 || previous.matches.length > 0)) return fullPass(tr.doc, found);
+          if (setsFindHighlights(tr)) {
+            const edges = findMatchEdges(newState);
 
-          if (tr.getMeta(codeHighlightKey)) return fullPass(tr.doc, previous.matches);
+            // Find next/previous and the recount after an edit move only the current match: the
+            // runs are cut at the same edges (a catch-up still due stays due)
+            if (!tr.docChanged && sameEdges(edges, findMatchEdges(oldState))) return previous;
+
+            return fullPass(tr.doc, edges);
+          }
 
           if (!tr.docChanged) return previous;
-
-          const matches = mapMatches(previous.matches, tr);
 
           const mapped = (stale: boolean): HighlightState => ({
             decorations: previous.decorations.map(tr.mapping, tr.doc),
             decorationCount: previous.decorationCount,
             stale,
-            matches,
             plain: previous.plain,
           });
 
           // No code changed: the colours only move (a catch-up still due stays due)
           if (!touchesCodeBlock(tr)) return mapped(previous.stale);
 
-          if (previous.decorationCount <= DEFER_ABOVE_DECORATIONS) return fullPass(tr.doc, matches);
+          if (previous.decorationCount <= DEFER_ABOVE_DECORATIONS) return fullPass(tr.doc, findMatchEdges(newState));
 
           return mapped(true);
         },

@@ -196,7 +196,6 @@ function MilkdownSurface({ tabId, active, onCommands, onFormatState }: RichTextE
         .use(trailing)
         .use(codeBlockView)
         .use(diagramErrorMarks)
-        .use(codeHighlight)
         .use(callouts)
         .use(inlineCodeSpellcheck)
         .use(imageView)
@@ -204,6 +203,10 @@ function MilkdownSurface({ tabId, active, onCommands, onFormatState }: RichTextE
         .use(htmlLayout)
         .use(taskToggle)
         .use(searchPlugin)
+        // After searchPlugin: ProseMirror applies plugin states in plugin order, and the code colours
+        // cut their runs at the find matches the search plugin's new state holds. Earlier, they see
+        // none and the #277 test in e2e/code.spec.ts fails (a match flips a token's colour)
+        .use(codeHighlight)
         .use(focusPlugin)
         .use(smartTyping)
         .use(
