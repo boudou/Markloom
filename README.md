@@ -50,6 +50,8 @@ It has no plugins, sync or graph view.
 - **Reload when changed on disk**: an open file another program changed reloads, or asks when you have unsaved changes, with a side-by-side compare
 - **New file, New folder, Rename and Delete** from the file tree, and drag a document onto a folder to move it
 - **Close brackets as you type** in both editors, and optional curly quotes
+- **Table editing**: `Tab` between cells, a Table menu to add, delete and align rows and columns, and Format table to line up the columns
+- **Emoji shortcodes**: type `:tada` in Markdown mode and pick from the list
 - **Syntax highlighting** in both editors, with a copy button on every code block, templates, version history, native spell check
 - **Synced scrolling** between source and preview
 - **Private by design**: no accounts, no uploads; Markdown is sanitized and Mermaid runs in strict mode

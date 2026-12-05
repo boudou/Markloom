@@ -4,6 +4,38 @@ Notable changes to Markloom. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-05
+
+### Added
+
+- **Table editing** (#11):
+  - In Markdown mode, `Tab` and `Shift+Tab` move between table cells and tidy the table into padded columns. `Tab` in the last cell adds a row (#308).
+  - A **Table menu** in the toolbar, in both editors, inserts and deletes rows and columns and aligns a column (#309, #310).
+  - **Format table** tidies a table in Markdown mode.
+  - Table commands appear in the command palette only while the caret is in a table.
+- **Rename, Delete and move in the file tree**, for a folder opened with Open folder (#15):
+  - **Rename** a file with `F2` or the context menu (#283).
+  - **Delete** a file or a folder with the `Delete` key or the menu, after a confirmation. Deleting is permanent, because the browser gives no recycle bin (#285).
+  - **Drag** a file onto a folder to move it (#284).
+  - Open tabs follow a renamed or moved file.
+- **Emoji shortcodes** in Markdown mode: type `:` and a name, such as `:tada`, to pick an emoji from a list. They can be turned off in Settings (#286).
+
+### Changed
+
+- Word goals belong to their folder, not to the folder's name, so two folders with the same name no longer share a goal (#302). Settings move to version 2: after updating, an older version of Markloom can't read the moved word goals.
+
+### Fixed
+
+- Typing `![alt](src)` in rich text makes an image (#299).
+- The first key after clicking into rich text acts where you clicked, not at the previous selection (#296).
+- Save As into the open folder keeps the document in that folder (web) (#288).
+- Disk-change checks stay right across overlapping saves and Save As, and a reopened "changed on disk" dialog no longer opens in compare view (#290).
+- Rich text keeps lazy footnote continuation lines, and two edited neighbouring footnotes, exactly as written (#297).
+- `Shift+Ctrl+Home` and `Shift+Ctrl+End` keep a selected block, such as an image, selected when there's nowhere to go (#275).
+- Typing and stepping through find matches in rich text no longer recolour every code block, which keeps long documents responsive (#276, #295).
+- Raw HTML in a document can no longer make the app typeset math (#303).
+- A correction to 0.11.0's notes: only `()`, `[]` and `{}` close as you type, not quotes.
+
 ## [0.11.0] - 2026-11-11
 
 ### Added
@@ -266,7 +298,8 @@ First public release.
 - Installers for Windows, macOS and Linux, built by CI and attached to each release.
 - [Wiki](https://github.com/boudou/Markloom/wiki) with a user manual and shortcut reference.
 
-[Unreleased]: https://github.com/boudou/Markloom/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/boudou/Markloom/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/boudou/Markloom/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/boudou/Markloom/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/boudou/Markloom/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/boudou/Markloom/compare/v0.8.0...v0.9.0
