@@ -1,9 +1,11 @@
 // GFM tables in the source editor (#308): Tab and Shift+Tab move between cells, and every move
-// tidies the table into padded columns. Cells come from the parse tree, never from splitting a
-// line on `|`: an escaped `\|` is cell text, as the preview renders it.
+// tidies the table into padded columns; the table actions (#309) add, delete and align rows and
+// columns. Cells come from the parse tree, never from splitting a line on `|`: an escaped `\|` is
+// cell text, as the preview renders it.
 import { EditorSelection, Prec, type EditorState } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import type { TableAction } from '../types';
 
 export type Align = 'left' | 'center' | 'right' | null;
 
@@ -235,24 +237,149 @@ function moveCell(view: EditorView, step: 1 | -1): boolean {
   } else if (col > 0) col--;
   else if (row > 0) [row, col] = [row - 1, rowLength(row - 1) - 1];
 
-  const { text, starts } = layout(rows, model.align);
-  const anchor = model.from + starts[row][col];
+  writeTable(view, model, { ...model, rows, row, col });
 
-  if (text === state.sliceDoc(model.from, model.to)) {
+  return true;
+}
+
+/** Replaces the `before` table with `after`, formatted, and puts the caret in `after`'s cell */
+function writeTable(view: EditorView, before: TableModel, after: TableModel): void {
+  const { text, starts } = layout(after.rows, after.align);
+  const anchor = before.from + starts[after.row][after.col];
+
+  if (text === view.state.sliceDoc(before.from, before.to)) {
     view.dispatch({ selection: EditorSelection.cursor(anchor), scrollIntoView: true });
 
-    return true;
+    return;
   }
 
   // One transaction, so one Ctrl+Z restores the table and the caret
   view.dispatch({
-    changes: { from: model.from, to: model.to, insert: text },
+    changes: { from: before.from, to: before.to, insert: text },
     selection: EditorSelection.cursor(anchor),
     scrollIntoView: true,
     userEvent: 'input.format',
   });
+}
 
-  return true;
+/** The rows with every short row filled out to the header's width; a long row keeps its extra cells */
+function paddedRows(model: TableModel): string[][] {
+  const columns = model.rows[0].length;
+
+  return model.rows.map((cells) => (cells.length < columns ? [...cells, ...Array<string>(columns - cells.length).fill('')] : [...cells]));
+}
+
+/** The caret's column, kept inside the header's columns (a long row's extra cells aren't a column) */
+function caretColumn(model: TableModel): number {
+  return Math.min(model.col, model.rows[0].length - 1);
+}
+
+/** Adds an empty body row at `at` (1 is just below the header) and puts the caret in it */
+export function insertRow(model: TableModel, at: number): TableModel | null {
+  if (at < 1 || at > model.rows.length) return null;
+
+  const rows = paddedRows(model);
+
+  rows.splice(at, 0, Array<string>(model.rows[0].length).fill(''));
+
+  return { ...model, rows, row: at, col: caretColumn(model) };
+}
+
+/** Removes body row `index`; the header and a table's only body row stay */
+export function deleteRow(model: TableModel, index: number): TableModel | null {
+  if (index < 1 || index >= model.rows.length || model.rows.length <= 2) return null;
+
+  const rows = paddedRows(model);
+
+  rows.splice(index, 1);
+
+  return { ...model, rows, row: Math.min(index, rows.length - 1), col: caretColumn(model) };
+}
+
+/** Adds an empty, unaligned column at `at` and puts the caret in it */
+export function insertColumn(model: TableModel, at: number): TableModel | null {
+  const columns = model.rows[0].length;
+
+  if (at < 0 || at > columns) return null;
+
+  const rows = paddedRows(model);
+  const align = Array.from({ length: columns }, (_, index) => model.align[index] ?? null);
+
+  for (const cells of rows) cells.splice(at, 0, '');
+
+  align.splice(at, 0, null);
+
+  return { ...model, rows, align, col: at };
+}
+
+/** Removes column `index`; a table's only column stays */
+export function deleteColumn(model: TableModel, index: number): TableModel | null {
+  const columns = model.rows[0].length;
+
+  if (index < 0 || index >= columns || columns <= 1) return null;
+
+  const rows = paddedRows(model);
+  const align = model.align.filter((_, column) => column !== index);
+
+  for (const cells of rows) cells.splice(index, 1);
+
+  return { ...model, rows, align, col: Math.min(index, columns - 2) };
+}
+
+/** Sets column `index`'s alignment */
+export function setAlign(model: TableModel, index: number, value: Align): TableModel | null {
+  const columns = model.rows[0].length;
+
+  if (index < 0 || index >= columns) return null;
+
+  const align = Array.from({ length: columns }, (_, column) => (column === index ? value : (model.align[column] ?? null)));
+
+  return { ...model, align, col: index };
+}
+
+/** The table after `action`, with the caret's new cell; null when the action doesn't apply here */
+function editTable(model: TableModel, action: TableAction): TableModel | null {
+  const { row } = model;
+  const col = caretColumn(model);
+
+  switch (action) {
+    case 'tableRowAbove':
+      return insertRow(model, row);
+    case 'tableRowBelow':
+      return insertRow(model, row + 1);
+    case 'tableDeleteRow':
+      return deleteRow(model, row);
+    case 'tableColLeft':
+      return insertColumn(model, col);
+    case 'tableColRight':
+      return insertColumn(model, col + 1);
+    case 'tableDeleteCol':
+      return deleteColumn(model, col);
+    case 'tableAlignLeft':
+      return setAlign(model, col, 'left');
+    case 'tableAlignCenter':
+      return setAlign(model, col, 'center');
+    case 'tableAlignRight':
+      return setAlign(model, col, 'right');
+    case 'tableFormat':
+      return { ...model, col };
+  }
+}
+
+/**
+ * Applies a table action to the table around the caret and formats it, as one transaction (one
+ * Ctrl+Z). Outside a table, or where the action doesn't apply (the header row, the only body row or
+ * column), nothing changes.
+ */
+export function runTableAction(view: EditorView, action: TableAction): void {
+  const { state } = view;
+  const model = tableAt(state, state.selection.main.head);
+
+  if (!model || model.rows.length === 0) return;
+
+  const edited = editTable(model, action);
+
+  if (edited) writeTable(view, model, edited);
 }
 
 export const nextTableCell = (view: EditorView): boolean => moveCell(view, 1);

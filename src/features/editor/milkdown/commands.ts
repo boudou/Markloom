@@ -20,7 +20,8 @@ import {
 } from '@milkdown/kit/preset/commonmark';
 import { toggleStrikethroughCommand, createTable } from '@milkdown/kit/preset/gfm';
 import { callCommand, insert } from '@milkdown/kit/utils';
-import type { MarkdownAction } from '../types';
+import type { MarkdownAction, TableAction } from '../types';
+import { tableActionTransaction, withoutAlignment } from './table';
 
 /** Asks the editor's host to open the link or image dialog */
 export type LinkRequest = { kind: 'link' | 'image'; hasSelection: boolean };
@@ -87,7 +88,8 @@ function insertTableAfterBlock(ctx: Ctx): void {
   const { state } = view;
   const { selection } = state;
   const { $from } = selection;
-  const table = createTable(ctx, 3, 3);
+  // Milkdown's cells default to left-aligned, which would write `:--` delimiters
+  const table = withoutAlignment(createTable(ctx, 3, 3));
   const paragraph = paragraphSchema.type(ctx);
   const isEmptyParagraph = (node: Node | null) => node !== null && node.type === paragraph && node.content.size === 0;
   const { tr } = state;
@@ -110,6 +112,18 @@ function insertTableAfterBlock(ctx: Ctx): void {
   if (!isEmptyParagraph(tr.doc.nodeAt(after))) tr.insert(after, paragraph.create());
 
   view.dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+}
+
+function tableAction(action: TableAction): RichAction {
+  return (editor) => {
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const tr = tableActionTransaction(view.state, action);
+
+      if (tr) view.dispatch(tr);
+    });
+    focusDocument(editor);
+  };
 }
 
 const RICH_ACTIONS: Record<MarkdownAction, RichAction> = {
@@ -136,6 +150,16 @@ const RICH_ACTIONS: Record<MarkdownAction, RichAction> = {
   },
   link: askForLink('link'),
   image: askForLink('image'),
+  tableRowAbove: tableAction('tableRowAbove'),
+  tableRowBelow: tableAction('tableRowBelow'),
+  tableDeleteRow: tableAction('tableDeleteRow'),
+  tableColLeft: tableAction('tableColLeft'),
+  tableColRight: tableAction('tableColRight'),
+  tableDeleteCol: tableAction('tableDeleteCol'),
+  tableAlignLeft: tableAction('tableAlignLeft'),
+  tableAlignCenter: tableAction('tableAlignCenter'),
+  tableAlignRight: tableAction('tableAlignRight'),
+  tableFormat: tableAction('tableFormat'),
 };
 
 export function runRichAction(editor: Editor, action: MarkdownAction, requestLink: (request: LinkRequest) => void): void {

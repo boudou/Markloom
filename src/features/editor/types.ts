@@ -18,7 +18,39 @@ export type MarkdownAction =
   | 'quote'
   | 'hr'
   | 'table'
-  | 'codeblock';
+  | 'codeblock'
+  | TableAction;
+
+/** Edits to the table that holds the caret; outside a table they do nothing */
+export type TableAction =
+  | 'tableRowAbove'
+  | 'tableRowBelow'
+  | 'tableDeleteRow'
+  | 'tableColLeft'
+  | 'tableColRight'
+  | 'tableDeleteCol'
+  | 'tableAlignLeft'
+  | 'tableAlignCenter'
+  | 'tableAlignRight'
+  | 'tableFormat';
+
+/** The table actions in menu order, for the command palette and the toolbar */
+export const TABLE_ACTIONS: readonly { id: TableAction; label: string }[] = [
+  { id: 'tableRowAbove', label: 'Insert row above' },
+  { id: 'tableRowBelow', label: 'Insert row below' },
+  { id: 'tableDeleteRow', label: 'Delete row' },
+  { id: 'tableColLeft', label: 'Insert column left' },
+  { id: 'tableColRight', label: 'Insert column right' },
+  { id: 'tableDeleteCol', label: 'Delete column' },
+  { id: 'tableAlignLeft', label: 'Align column left' },
+  { id: 'tableAlignCenter', label: 'Align column center' },
+  { id: 'tableAlignRight', label: 'Align column right' },
+  { id: 'tableFormat', label: 'Format table' },
+];
+
+export function isTableAction(action: MarkdownAction): action is TableAction {
+  return TABLE_ACTIONS.some((entry) => entry.id === action);
+}
 
 /** The boolean keys of FormatState: the toolbar's on/off states */
 export type FormatFlag = { [K in keyof FormatState]: FormatState[K] extends boolean ? K : never }[keyof FormatState];
