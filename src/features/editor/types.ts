@@ -1,4 +1,5 @@
 import type { SearchEngine } from '@/features/find-replace/engine';
+import type { EditorMode } from '@/stores/appStore';
 
 /** Formatting actions shared by the toolbar, shortcuts and both editors */
 export type MarkdownAction =
@@ -48,6 +49,16 @@ export const TABLE_ACTIONS: readonly { id: TableAction; label: string }[] = [
   { id: 'tableFormat', label: 'Format table' },
 ];
 
+export type TableActionEntry = (typeof TABLE_ACTIONS)[number];
+
+// Rich text always writes formatted tables, so it has nothing to format
+const RICH_TEXT_TABLE_ACTIONS: readonly TableActionEntry[] = TABLE_ACTIONS.filter(({ id }) => id !== 'tableFormat');
+
+/** The table actions on offer in `mode`, in menu order */
+export function tableActionsFor(mode: EditorMode): readonly TableActionEntry[] {
+  return mode === 'wysiwyg' ? RICH_TEXT_TABLE_ACTIONS : TABLE_ACTIONS;
+}
+
 export function isTableAction(action: MarkdownAction): action is TableAction {
   return TABLE_ACTIONS.some((entry) => entry.id === action);
 }
@@ -66,6 +77,8 @@ export interface FormatState {
   heading: number;
   list: 'ul' | 'ol' | 'checkbox' | null;
   quote: boolean;
+  /** The caret is in a table the table actions can edit */
+  table: boolean;
 }
 
 export const EMPTY_FORMAT_STATE: FormatState = {
@@ -77,6 +90,7 @@ export const EMPTY_FORMAT_STATE: FormatState = {
   heading: 0,
   list: null,
   quote: false,
+  table: false,
 };
 
 export function sameFormatState(a: FormatState, b: FormatState): boolean {

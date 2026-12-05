@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { Fragment, useRef, type ReactNode } from 'react';
 import { useRovingToolbar } from '@/lib/useRovingToolbar';
 import {
   Bold,
@@ -16,6 +16,7 @@ import {
   Pilcrow,
   Image,
   Table,
+  Grid2x2,
   Minus,
   Plus,
   SquareCode,
@@ -37,12 +38,14 @@ import {
 import { mermaidTemplates } from '@/features/mermaid-toolbar';
 import { cn } from '@/lib/utils';
 import { shortcutHint, shortcutKeys, type ShortcutId } from '@/lib/shortcuts';
-import { EMPTY_FORMAT_STATE, type EditorCommands, type FormatState, type MarkdownAction } from '../types';
+import { EMPTY_FORMAT_STATE, type EditorCommands, type FormatState, type MarkdownAction, type TableAction, type TableActionEntry } from '../types';
 
 interface EditorToolbarProps {
   commands: EditorCommands | null;
   /** Formats at the cursor, shown as pressed buttons */
   active?: FormatState;
+  /** The Table menu's actions, in order (see tableActionsFor) */
+  tableActions: readonly TableActionEntry[];
   /** Controls shown at the right end (mode switch, view toggles) */
   trailing?: ReactNode;
   className?: string;
@@ -76,11 +79,14 @@ const headingItems: ToolbarButton[] = [
   { action: 'h3', icon: Heading3, label: 'Heading 3', shortcut: 'heading3' },
 ];
 
+/** The Table menu's groups after the rows: columns, alignment, formatting */
+const TABLE_GROUP_STARTS: ReadonlySet<TableAction> = new Set(['tableColLeft', 'tableAlignLeft', 'tableFormat']);
+
 function Divider() {
   return <div className="w-px h-4 bg-rule mx-1.5" aria-hidden />;
 }
 
-export function EditorToolbar({ commands, active = EMPTY_FORMAT_STATE, trailing, className }: EditorToolbarProps) {
+export function EditorToolbar({ commands, active = EMPTY_FORMAT_STATE, tableActions, trailing, className }: EditorToolbarProps) {
   const disabled = !commands;
   const toolbarRef = useRef<HTMLDivElement>(null);
   useRovingToolbar(toolbarRef);
@@ -209,6 +215,26 @@ export function EditorToolbar({ commands, active = EMPTY_FORMAT_STATE, trailing,
               ))}
             </MenuSubContent>
           </MenuSub>
+        </MenuContent>
+      </Menu>
+
+      {/* Always present, so the toolbar never shifts as the caret moves; usable inside a table */}
+      <Menu>
+        <Tooltip content="Table">
+          <MenuTrigger asChild>
+            <IconButton variant="ghost" size="sm" disabled={disabled || !active.table} className="w-auto px-1.5 gap-0.5">
+              <Grid2x2 className="w-4 h-4" />
+              <ChevronDown className="w-3 h-3 text-text-muted" />
+            </IconButton>
+          </MenuTrigger>
+        </Tooltip>
+        <MenuContent className="w-56" onCloseAutoFocus={keepFocusAfterChoice}>
+          {tableActions.map(({ id, label }) => (
+            <Fragment key={id}>
+              {TABLE_GROUP_STARTS.has(id) && <MenuSeparator />}
+              <MenuItem onSelect={() => runFromMenu(() => run(id))}>{label}</MenuItem>
+            </Fragment>
+          ))}
         </MenuContent>
       </Menu>
 

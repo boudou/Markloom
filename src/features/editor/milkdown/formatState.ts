@@ -33,6 +33,8 @@ export function richFormatState(state: EditorState): FormatState {
 
     if (name === 'blockquote') result.quote = true;
 
+    if (name === 'table') result.table = true;
+
     if (result.list) continue;
 
     if (name === 'list_item' && node.attrs.checked != null) result.list = 'checkbox';

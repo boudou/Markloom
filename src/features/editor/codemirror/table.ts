@@ -94,10 +94,8 @@ function alignOf(cell: string): Align {
   return right ? 'right' : null;
 }
 
-/** The table node that holds `pos`, unless it sits in a quote or a list item */
-function tableNodeAt(state: EditorState, pos: number): SyntaxNode | null {
-  const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
-
+/** The table node that holds `pos` in `tree`, unless it sits in a quote or a list item */
+function tableNodeIn(tree: ReturnType<typeof syntaxTree>, pos: number): SyntaxNode | null {
   for (const side of [-1, 1] as const) {
     let table: SyntaxNode | null = null;
 
@@ -110,6 +108,18 @@ function tableNodeAt(state: EditorState, pos: number): SyntaxNode | null {
   }
 
   return null;
+}
+
+function tableNodeAt(state: EditorState, pos: number): SyntaxNode | null {
+  return tableNodeIn(ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state), pos);
+}
+
+/**
+ * Whether the table actions apply at `pos`. Reads the tree parsed so far, never parsing more:
+ * it runs on every caret move, for the toolbar.
+ */
+export function isInTable(state: EditorState, pos: number): boolean {
+  return tableNodeIn(syntaxTree(state), pos) !== null;
 }
 
 /** The GFM table around `pos` with its cells and the caret's cell, or null outside a table */

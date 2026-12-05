@@ -13,7 +13,7 @@ import { openFolder, openPath, reopenFolder } from '@/lib/documentActions';
 import { dirname } from '@/lib/documentPath';
 import { APP_COMMANDS, commandGroup, commandLabel, isOffered } from '@/lib/appCommands';
 import { SHORTCUTS, type ShortcutId } from '@/lib/shortcuts';
-import { TABLE_ACTIONS, type EditorCommands, type MarkdownAction } from '@/features/editor/types';
+import { tableActionsFor, type EditorCommands, type MarkdownAction } from '@/features/editor/types';
 import { rankFiles, relativePath, useFolderFiles } from './quickOpen';
 
 /** The palette lists commands (Ctrl+Shift+P) or, as Quick open (Ctrl+P), the open folder's files */
@@ -84,11 +84,9 @@ function buildCommands(
       }))
     );
 
-    // Rich text always writes formatted tables, so it has nothing to format
-    const richText = useAppStore.getState().editorMode === 'wysiwyg';
-
-    for (const { id, label } of TABLE_ACTIONS) {
-      if (id !== 'tableFormat' || !richText) commands.push(plain(id, label, 'Table'));
+    // Offered only with the caret in a table
+    if (useUiStore.getState().caretInTable) {
+      for (const { id, label } of tableActionsFor(useAppStore.getState().editorMode)) commands.push(plain(id, label, 'Table'));
     }
   }
 

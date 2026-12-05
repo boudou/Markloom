@@ -1,7 +1,8 @@
 // Table editing (#308): in Markdown mode, Tab and Shift+Tab move between table cells and tidy the
 // table into padded columns; Tab in the last cell adds a row. Outside a table, and in a table inside
 // a quote, Tab still indents. Rich text already moves between cells with Tab and Shift+Tab. The
-// table actions in the command palette (#309) add, delete and align rows and columns in both editors.
+// table actions (#309) add, delete and align rows and columns in both editors; they are offered, in the
+// command palette and the toolbar's Table menu (#310), only with the caret in a table.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectNoPreviewInRichText, type MarkloomApp } from './fixtures';
 
@@ -329,31 +330,122 @@ test('The header row and the only column stay @tables @editing', async ({ app, p
   await expect(gridTable(app).locator('th')).toHaveCount(1);
 });
 
-test('Outside a table the table actions change nothing @tables @editing', async ({ app, page }) => {
-  // Ten trips through the palette
-  test.slow();
+/** The formatting toolbar's Table menu button */
+function tableMenuButton(page: Page): Locator {
+  return page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Table', exact: true });
+}
 
-  for (const { label } of TABLE_ACTION_CASES) {
-    if (label === 'Format table' && app.editorMode === 'wysiwyg') continue;
+/** The palette's entries for `query`, with the palette left open */
+async function paletteOptions(page: Page, query: string): Promise<Locator> {
+  await page.keyboard.press('ControlOrMeta+Shift+p');
+  await page.getByRole('combobox', { name: 'Command' }).fill(query);
 
-    await app.placeCursorAfter('Closing paragraph.');
-    await runCommand(page, label);
-  }
+  return page.getByRole('listbox', { name: 'Commands' }).getByRole('option');
+}
 
-  // Any change to the document would mark it unsaved
-  await expect(app.tab('tables.md')).toHaveAccessibleName('tables.md');
+test('Outside a table the Table menu is disabled and the palette lists no table actions @tables', async ({ app, page }) => {
+  await app.placeCursorAfter('Closing paragraph.');
+  await expect(tableMenuButton(page)).toBeDisabled();
+
+  const options = await paletteOptions(page, 'Insert row');
+
+  // The palette still lists "Insert table", which comes from the Insert group
+  await expect(options.filter({ hasText: /Insert row/ })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Command' }).fill('column');
+  await expect(options).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
-test('Rich text lists no Format table @tables @rich-text', async ({ page }) => {
+test('Inside a table the palette lists the table actions @tables', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+  await expect(tableMenuButton(page)).toBeEnabled();
+
+  const options = await paletteOptions(page, 'Insert row');
+
+  await expect(options.filter({ hasText: /Insert row/ })).toHaveCount(2);
+  await page.keyboard.press('Escape');
+
+  // Leaving the table takes them away again
+  await app.placeCursorAfter('Closing paragraph.');
+  await expect(tableMenuButton(page)).toBeDisabled();
+  await expect((await paletteOptions(page, 'Insert row')).filter({ hasText: /Insert row/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+test('A caret restored inside a table still leaves the menu when a click moves it out @tables', async ({ app, page }) => {
+  markdownOnly('Markdown mode restores the caret into an unfocused editor');
+
+  await caretInMiddleCell(app);
+  await expect(tableMenuButton(page)).toBeEnabled();
+
+  // Back on the document, the editor opens with the caret restored into the table, unfocused
+  await app.openFile('notes.md');
+  await app.tab('tables.md').click();
+  await expect(tableMenuButton(page)).toBeEnabled();
+
+  // One click, with no key presses or clicks before it that could move the caret through a table
+  const source = page.getByLabel('Markdown source');
+  const closing = source.locator('.cm-line', { hasText: 'Closing paragraph.' });
+
+  await source.hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 2000);
+    await expect(closing).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await closing.click();
+  await expect(tableMenuButton(page)).toBeDisabled();
+});
+
+test('The Table menu adds a row and hands focus back to the document @tables @editing', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+  await tableMenuButton(page).click();
+  await page.getByRole('menuitem', { name: 'Insert row below', exact: true }).click();
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(app.editingSurface()).toBeFocused();
+
+  await expect(bodyRows(app)).toHaveCount(3);
+  await page.keyboard.type('X');
+  await expect(bodyRows(app).nth(1).locator('td').nth(1)).toContainText('X');
+});
+
+test('The Table menu lists Format table in Markdown mode only @tables', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+  await tableMenuButton(page).click();
+
+  const items = page.getByRole('menu').getByRole('menuitem');
+
+  await expect(items.first()).toHaveText('Insert row above');
+  await expect(items.filter({ hasText: 'Format table' })).toHaveCount(app.editorMode === 'wysiwyg' ? 0 : 1);
+  await expect(items).toHaveCount(app.editorMode === 'wysiwyg' ? 9 : 10);
+  await page.keyboard.press('Escape');
+});
+
+test('Keyboard: arrow keys reach the Table menu, Escape returns to its button @tables', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+
+  const insert = page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Insert', exact: true });
+
+  await insert.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(tableMenuButton(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Insert row above', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(tableMenuButton(page)).toBeFocused();
+});
+
+test('Rich text lists no Format table @tables @rich-text', async ({ app, page }) => {
   richTextOnly('Markdown mode formats tables');
 
-  await page.keyboard.press('ControlOrMeta+Shift+p');
-  await page.getByRole('combobox', { name: 'Command' }).fill('Format table');
+  await caretInMiddleCell(app);
 
-  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: /Format table/ })).toHaveCount(0);
+  const options = await paletteOptions(page, 'Format table');
+
+  await expect(options.filter({ hasText: /Format table/ })).toHaveCount(0);
 
   await page.getByRole('combobox', { name: 'Command' }).fill('Align column');
-  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option')).toHaveCount(3);
+  await expect(options).toHaveCount(3);
   await page.keyboard.press('Escape');
 });
 
