@@ -309,6 +309,16 @@ async function browserKeepsNodeRangeForNextKey(page: Page) {
   });
 }
 
+// With Ctrl (Cmd on macOS) held, a key that arrives while the browser's selection is still around
+// the selected node, as a busy page leaves it. From there Chrome moves it to the first caret
+// position in the document, so without the edge handling Ctrl+End lands at the top (#275)
+async function pressWithModFromNodeRange(page: Page, key: string) {
+  await page.keyboard.down('ControlOrMeta');
+  await browserKeepsNodeRangeForNextKey(page);
+  await page.keyboard.press(key);
+  await page.keyboard.up('ControlOrMeta');
+}
+
 /** The plain text on the clipboard */
 async function clipboardText(page: Page): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
@@ -429,21 +439,22 @@ test.describe('keys after the editor selects a node (#234)', () => {
   });
 
   test('Ctrl+Home from a clicked definition moves the caret to the top (#246) @rich-text @editing', async ({ app, page }) => {
-    await app.openFile('references.md');
-    await app.rendered().locator('.rt-definition', { hasText: '[d]:' }).click();
-    await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveText(/^\[d\]:/);
-    await pressWithModHeld(page, DOCUMENT_START_KEY);
+    // The document starts with a definition, so Chrome's own jump does not land where Ctrl+Home goes
+    await app.openFile('definition-first.md');
+    await app.rendered().locator('.rt-definition', { hasText: '[second]:' }).click();
+    await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveText(/^\[second\]:/);
+    await pressWithModFromNodeRange(page, DOCUMENT_START_KEY);
     await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveCount(0);
     await page.keyboard.type('X');
-    await expect(app.rendered().locator('h1')).toHaveText('XReferences');
-    await expect(app.rendered().locator('.rt-definition')).toHaveCount(5);
+    await expect(app.rendered().locator('h1')).toHaveText('XDefinition first');
+    await expect(app.rendered().locator('.rt-definition')).toHaveCount(2);
   });
 
   test('Ctrl+End from a clicked definition moves the caret to the end (#246) @rich-text @editing', async ({ app, page }) => {
     await app.openFile('references.md');
     await app.rendered().locator('.rt-definition', { hasText: '[d]:' }).click();
     await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveText(/^\[d\]:/);
-    await pressWithModHeld(page, DOCUMENT_END_KEY);
+    await pressWithModFromNodeRange(page, DOCUMENT_END_KEY);
     await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveCount(0);
     await page.keyboard.type('X');
     // The document ends with a definition, followed by the empty paragraph rich text keeps last
@@ -486,10 +497,35 @@ test.describe('keys after the editor selects a node (#234)', () => {
     await block.locator('pre').click();
     // No text before the front matter to anchor a text selection: the whole document is selected
     await pressWithModHeld(page, `Shift+${DOCUMENT_END_KEY}`);
+
+    // The toolbar and status bar read it as they read Ctrl+A, which selects the same. The Editing
+    // mode toggle at the end of the toolbar always has one button pressed
+    const selectedCount = page.getByRole('contentinfo').getByText('9 words, 58 characters selected');
+    const toolbar = page.getByRole('toolbar', { name: 'Formatting' });
+    const pressedButtons = toolbar.locator('[aria-pressed="true"]:not([role="group"] *)');
+
+    await expect(selectedCount).toBeVisible();
+    await expect(pressedButtons).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect(selectedCount).toBeVisible();
+    await expect(pressedButtons).toHaveCount(0);
     await page.keyboard.press('Delete');
     await expect(block).toHaveCount(0);
     await expect(app.rendered().locator('h1')).toHaveCount(0);
     await expect(app.rendered()).not.toContainText('A paragraph after the front matter.');
+  });
+
+  test('Shift+Ctrl+Home from a definition first in the document keeps it selected (#275) @rich-text @editing', async ({ app, page }) => {
+    await app.openFile('definition-first.md');
+    await app.rendered().locator('.rt-definition', { hasText: '[first]:' }).click();
+    await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveText(/^\[first\]:/);
+    // No text between the definition and the start: the key does nothing
+    await pressWithModHeld(page, `Shift+${DOCUMENT_START_KEY}`);
+    await expect(app.rendered().locator('.ProseMirror-selectednode')).toHaveText(/^\[first\]:/);
+    await browserJumpsToTop(page);
+    await page.keyboard.press('Delete');
+    await expect(app.rendered().locator('.rt-definition')).toHaveText([/^\[second\]:/]);
+    await expect(app.rendered().locator('h1')).toHaveText('Definition first');
   });
 
   test('Ctrl+X keeps the next definition selected when the browser jumps to the top (#267) @rich-text @editing', async ({ app, page }) => {

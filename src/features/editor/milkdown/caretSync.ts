@@ -27,10 +27,13 @@
 //
 // The browser cannot move a caret it does not show, so the keys that go to the start or end of the
 // document (Ctrl+Home, Ctrl+End) are handled here while a node is selected, and with Shift they
-// extend the selection to that edge (#246, #267).
+// extend the selection to that edge (#246, #267). With Shift and no text between the node and that
+// edge, the key does nothing and the node stays selected (#275).
 //
 // The copy/cut redirect for a node range Chrome sends to the page body is `nodeClipboard.ts` (#252).
-// RichTextEditor registers this plugin first so that both orderings hold.
+// RichTextEditor registers caretSync before every other plugin, nodeClipboard included, so its
+// keydown and mousedown handlers run first: the selection it reads or sets is the one every later
+// handler and keymap sees.
 import { $prose } from '@milkdown/kit/utils';
 import { AllSelection, NodeSelection, Plugin, Selection, TextSelection, type Transaction } from '@milkdown/kit/prose/state';
 import type { Node as ProseNode } from '@milkdown/kit/prose/model';
@@ -45,43 +48,40 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'C
 
 /**
  * Whether a read of the browser's selection may turn a selected node into a bare caret: `idle`
- * lets every read through; `armed` refuses one unless a key's own command scrolled it; after a
- * modifier alone or Copy, which neither moves nor scrolls, `armed-after-modifier` refuses that too
+ * lets every read through; `armed` refuses one; `armed-in-key`, while ProseMirror handles a keydown
+ * after this plugin's handler, lets through one that the key's own command scrolled; after a
+ * modifier alone or Copy, which neither moves nor scrolls, `armed-after-modifier` refuses every one
  */
-type NodeGuard = 'idle' | 'armed' | 'armed-after-modifier';
+type NodeGuard = 'idle' | 'armed' | 'armed-in-key' | 'armed-after-modifier';
 
 /** Copy, which leaves the selection where it is: Ctrl+C (Cmd+C), or Ctrl+Insert */
 function isCopyKey(event: KeyboardEvent): boolean {
   return matchesCombo(event, 'Mod-c') || (!isMac && matchesCombo(event, 'Mod-Insert'));
 }
 
-/** The key that goes to the start of the document: Ctrl+Home, Cmd+Up on macOS */
-const DOCUMENT_START_COMBO = isMac ? 'Mod-ArrowUp' : 'Mod-Home';
-
-/** The key that goes to the end of the document: Ctrl+End, Cmd+Down on macOS */
-const DOCUMENT_END_COMBO = isMac ? 'Mod-ArrowDown' : 'Mod-End';
-
-/** The key that selects to the start of the document: Shift+Ctrl+Home, Shift+Cmd+Up on macOS */
-const DOCUMENT_START_SELECT_COMBO = isMac ? 'Mod-Shift-ArrowUp' : 'Mod-Shift-Home';
-
-/** The key that selects to the end of the document: Shift+Ctrl+End, Shift+Cmd+Down on macOS */
-const DOCUMENT_END_SELECT_COMBO = isMac ? 'Mod-Shift-ArrowDown' : 'Mod-Shift-End';
-
 /** A key that goes to the start (-1) or end (1) of the document, extending the selection or not */
 interface DocumentEdgeKey {
+  combo: string;
   edge: -1 | 1;
   extend: boolean;
 }
 
+/** Ctrl+Home/End (Cmd+Up/Down on macOS), and with Shift the keys that select to that edge */
+const DOCUMENT_EDGE_KEYS: readonly DocumentEdgeKey[] = [
+  { combo: isMac ? 'Mod-ArrowUp' : 'Mod-Home', edge: -1, extend: false },
+  { combo: isMac ? 'Mod-ArrowDown' : 'Mod-End', edge: 1, extend: false },
+  { combo: isMac ? 'Mod-Shift-ArrowUp' : 'Mod-Shift-Home', edge: -1, extend: true },
+  { combo: isMac ? 'Mod-Shift-ArrowDown' : 'Mod-Shift-End', edge: 1, extend: true },
+];
+
 /** Which document edge a key goes to, if any */
-function documentEdgeKey(event: KeyboardEvent): DocumentEdgeKey | null {
-  if (matchesCombo(event, DOCUMENT_START_COMBO)) return { edge: -1, extend: false };
+function documentEdgeKey(event: KeyboardEvent): DocumentEdgeKey | undefined {
+  return DOCUMENT_EDGE_KEYS.find((key) => matchesCombo(event, key.combo));
+}
 
-  if (matchesCombo(event, DOCUMENT_END_COMBO)) return { edge: 1, extend: false };
-
-  if (matchesCombo(event, DOCUMENT_START_SELECT_COMBO)) return { edge: -1, extend: true };
-
-  return matchesCombo(event, DOCUMENT_END_SELECT_COMBO) ? { edge: 1, extend: true } : null;
+/** The first (-1) or last (1) caret position in text: the document can start or end with a block */
+function textEdge(doc: ProseNode, edge: -1 | 1): Selection | null {
+  return Selection.findFrom(doc.resolve(edge < 0 ? 0 : doc.content.size), -edge, true);
 }
 
 /**
@@ -91,7 +91,7 @@ function documentEdgeKey(event: KeyboardEvent): DocumentEdgeKey | null {
  * there is no text between the node and that edge.
  */
 function selectionToDocumentEdge(doc: ProseNode, selection: NodeSelection, edge: -1 | 1): Selection | null {
-  const head = Selection.findFrom(doc.resolve(edge < 0 ? 0 : doc.content.size), -edge, true);
+  const head = textEdge(doc, edge);
 
   if (!head || (edge < 0 ? head.head >= selection.to : head.head <= selection.from)) return null;
 
@@ -126,8 +126,6 @@ export const caretSync = $prose(() => {
   let beforeClick: Selection | null = null;
   // Armed when the editor selects a node, until the user moves the selection on purpose
   let guard: NodeGuard = 'idle';
-  // While ProseMirror handles a keydown after this plugin's handler: a key's own command runs then
-  let handlingKey = false;
   let editorView: EditorView | null = null;
 
   const disarm = () => {
@@ -136,14 +134,22 @@ export const caretSync = $prose(() => {
     return false;
   };
 
+  // ProseMirror handles the keydown after this plugin's handler: a key's own command runs then
+  const enterKey = () => {
+    if (guard === 'armed') guard = 'armed-in-key';
+
+    return false;
+  };
+
   return new Plugin({
     filterTransaction: (tr, state) => {
       if (guard === 'idle' || !editorView || !tr.selectionSet || tr.docChanged || tr.selection.eq(state.selection)) return true;
 
-      // Only a key's own command, dispatched while ProseMirror handles the keydown, may turn the
-      // node into a caret with a scroll. ProseMirror also scrolls a read of the browser's selection
-      // within 50 ms of a key it left alone (a modifier), which may come later and is refused (#267)
-      if (tr.scrolledIntoView && guard === 'armed' && handlingKey) return true;
+      // Only a key's own command, dispatched while ProseMirror handles the keydown (`armed-in-key`),
+      // may turn the node into a caret with a scroll. ProseMirror also scrolls a read of the
+      // browser's selection within 50 ms of a key it left alone (a modifier), which may come later
+      // and is refused (#267)
+      if (tr.scrolledIntoView && guard === 'armed-in-key') return true;
 
       return !readsBrowserCaret(editorView, tr);
     },
@@ -152,7 +158,7 @@ export const caretSync = $prose(() => {
 
       // Added after ProseMirror's own listener, so it knows whether the editor handled the key
       const onKeyDown = (event: KeyboardEvent) => {
-        handlingKey = false;
+        if (guard === 'armed-in-key') guard = 'armed';
 
         if (!event.defaultPrevented && guard === 'armed') guard = 'idle';
       };
@@ -167,15 +173,15 @@ export const caretSync = $prose(() => {
           if (!(selection instanceof NodeSelection)) return;
 
           // NodeSelection.eq compares positions only: after a cut, the next node sits where the
-          // cut one was and must arm the guard too (#267)
+          // cut one was and must arm the guard too (#267). Within a key (Delete, Ctrl+X) it stays in
+          // the key's window until ProseMirror is done with the key
           const sameNode = before instanceof NodeSelection && before.from === selection.from && before.node === selection.node;
 
-          if (!sameNode) guard = 'armed';
+          if (!sameNode && guard !== 'armed-in-key') guard = 'armed';
         },
         destroy: () => {
           view.dom.removeEventListener('keydown', onKeyDown);
           editorView = null;
-          handlingKey = false;
           disarm();
         },
       };
@@ -220,11 +226,7 @@ export const caretSync = $prose(() => {
           // Runs before the editor's own key handling, so its commands see the new value
           if (guard !== 'idle') guard = MODIFIER_KEYS.has(event.key) || isCopyKey(event) ? 'armed-after-modifier' : 'armed';
 
-          if (event.isComposing || event.keyCode === COMPOSING_KEY_CODE) {
-            handlingKey = true;
-
-            return false;
-          }
+          if (event.isComposing || event.keyCode === COMPOSING_KEY_CODE) return enterKey();
 
           const { selection } = view.state;
           const edgeKey = documentEdgeKey(event);
@@ -233,17 +235,19 @@ export const caretSync = $prose(() => {
             const { doc } = view.state;
             const { edge, extend } = edgeKey;
 
-            // With Shift, from the node to that edge; without, the first or last caret position in
-            // text (the document can start or end with a block)
-            const target = extend
-              ? selectionToDocumentEdge(doc, selection, edge)
-              : Selection.findFrom(doc.resolve(edge < 0 ? 0 : doc.content.size), -edge, true);
+            // With Shift, from the node to that edge; without, the first or last caret position in text
+            const target = extend ? selectionToDocumentEdge(doc, selection, edge) : textEdge(doc, edge);
 
             beforeClick = null;
-            guard = 'idle';
+            // Prevented even with nowhere to go, or Chrome extends its own node range
             event.preventDefault();
 
-            if (target) view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+            // With nowhere to go the node stays selected and the guard armed: Chrome moves its hidden
+            // selection on this keydown all the same (#275)
+            if (target) {
+              guard = 'idle';
+              view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+            }
 
             return true;
           }
@@ -257,9 +261,7 @@ export const caretSync = $prose(() => {
           if (view.hasFocus() && (selection instanceof TextSelection || clickUnread)) replaySelectionChange(view);
 
           // After the replay, so the read it makes is no key's own command
-          handlingKey = true;
-
-          return false;
+          return enterKey();
         },
       },
     },
