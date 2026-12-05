@@ -110,7 +110,6 @@ function placeMath(slot: HTMLElement, tex: string, display: boolean, formula: Ma
     case 'html':
       // Sanitized by typesetMath
       slot.innerHTML = formula.html;
-      slot.setAttribute('data-math-done', '');
 
       break;
 

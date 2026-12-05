@@ -141,7 +141,10 @@ export interface MathSlot {
 
 /**
  * Takes every unfilled math placeholder under `root`: its TeX is decoded and its data-math removed.
- * A malformed data-math (raw HTML) is dropped, so the placeholder keeps its text.
+ * The app's placeholders show their source, `$tex$` or `$$tex$$`. Raw HTML can copy that markup, so
+ * a data-math that is malformed or differs from the element's text is dropped and the element keeps
+ * its text: a formula only ever shows the TeX the document shows. Raw HTML whose text matches is
+ * typeset, as the same formula written with dollars would be.
  */
 export function takeMathSlots(root: ParentNode): MathSlot[] {
   const slots: MathSlot[] = [];
@@ -150,7 +153,10 @@ export function takeMathSlots(root: ParentNode): MathSlot[] {
     const tex = decodedTex(slot.getAttribute('data-math') ?? '');
     slot.removeAttribute('data-math');
 
-    if (tex !== null) slots.push({ slot, tex, display: slot.classList.contains('math-display') });
+    const display = slot.classList.contains('math-display');
+    const delimiter = display ? '$$' : '$';
+
+    if (tex !== null && slot.textContent === `${delimiter}${tex}${delimiter}`) slots.push({ slot, tex, display });
   }
 
   return slots;
@@ -158,7 +164,7 @@ export function takeMathSlots(root: ParentNode): MathSlot[] {
 
 /**
  * Typesets every math placeholder under `root` (does nothing until loadMath has settled).
- * A filled placeholder is marked data-math-done, so a second fill skips it.
+ * takeMathSlots removes each placeholder's data-math, so a second fill skips it.
  */
 export function fillMath(root: ParentNode): void {
   const render = renderToString;
@@ -167,6 +173,5 @@ export function fillMath(root: ParentNode): void {
 
   for (const { slot, tex, display } of takeMathSlots(root)) {
     slot.innerHTML = typeset(tex, display, render);
-    slot.setAttribute('data-math-done', '');
   }
 }

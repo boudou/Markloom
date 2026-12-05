@@ -168,6 +168,18 @@ test('typing $…$ and a space, or $$ and Enter, makes math @math', async ({ app
   await expectSaved(app, `${ORIGINAL}\nSum $c+d$ done\n\nPair \\$a\\$b$ done\n\n$$\nz^2\n$$\n`);
 });
 
+// #303: raw HTML can copy the placeholder markup, but a data-math that differs from the element's
+// text must not typeset a formula the text doesn't show
+test('raw HTML with a data-math shows its own text @math', async ({ app }) => {
+  await app.openFile('forged-math.md');
+
+  const rendered = app.rendered();
+
+  await expect(rendered).toContainText('Then plain text.');
+  await expect(rendered.locator('.katex annotation')).toHaveText(['y']);
+  await expect(rendered).toContainText('$$z$$');
+});
+
 test('switching to rich text and back without edits leaves the file as it was @math @rich-text', async ({ app, page }) => {
   // Markdown mode only: switching shows the preview, which rich text alone must never mount
   test.skip(app.editorMode !== 'split', 'starts in Markdown mode');
