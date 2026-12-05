@@ -41,7 +41,9 @@ What the tests cover, one file per area:
 | `disk-changes.spec.ts` | A file changed by another program: a clean tab reloads (on focus and on its own), unsaved changes ask with Compare, Reload from disk and Keep my version, saving over a changed file asks, the app's own saves don't count |
 | `file-tree.spec.ts` | New file and New folder from the header and the context menu, beside a file or inside a folder; Rename of a file (menu and F2), moving its open tab; dragging a file onto a folder or a file row moves it, and its open tab follows; taken and invalid names are refused; Delete of a file and a folder after a confirmation, keeping open tabs unsaved |
 | `paste.spec.ts` | Paste as Markdown: Google Docs and Word content with bold, links, nested lists and tables; plain HTML, Rich text copies, `Ctrl+Shift+V` and code blocks paste plain text |
-| `smart-typing.spec.ts` | Close brackets as you type (closer, step over, wrap a selection, Backspace in an empty pair), curly quotes and where they're skipped, both settings remembered |
+| `smart-typing.spec.ts` | Close brackets as you type (closer, step over, wrap a selection, Backspace in an empty pair), curly quotes and where they're skipped, emoji shortcodes and where they're skipped, the settings remembered |
+| `tables.spec.ts` | Tables: Tab and Shift+Tab between cells and tidying in Markdown mode, wide characters, the Table menu and its row, column and alignment commands in both editors, table commands in the palette only inside a table |
+| `folder-identity.spec.ts` | Word goals keyed by the folder's identity, not its name, and the move of version-1 goals |
 | `focus.spec.ts` | The focus ring on the writing surface; a new document from a template takes the focus |
 | `insert.spec.ts` | Insert menu blocks land after the current block (tables, code, dividers), one undo per insert, the Link button and `Ctrl+K` |
 | `typography.spec.ts` | Smart typography on by default; turned off, the preview and every export show the text as typed |
