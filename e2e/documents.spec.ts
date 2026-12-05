@@ -104,6 +104,21 @@ test('tabs switch by click and arrow keys; Delete closes a clean tab @documents'
   await expect(app.tab('notes.md')).toHaveAttribute('aria-selected', 'true');
 });
 
+test("a tab's context menu closes the others (#282) @documents", async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.openFile('pages.md');
+  await app.openFile('fixture.md');
+
+  await app.tab('pages.md').click({ button: 'right' });
+  const menu = page.getByRole('menu');
+
+  await expect(menu.getByRole('menuitem')).toHaveText(['Close', 'Close others', 'Close all']);
+  await menu.getByRole('menuitem', { name: 'Close others' }).click();
+
+  await expect(tabs(page)).toHaveCount(1);
+  await expect(app.tab('pages.md')).toBeVisible();
+});
+
 test('Quick open (Ctrl+P) opens a file by name @documents @palette', async ({ app, page }) => {
   await page.keyboard.press('ControlOrMeta+p');
 

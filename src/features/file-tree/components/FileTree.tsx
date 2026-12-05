@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, RefreshCw, AlertCircle, FilePlus, FolderPlus } from 'lucide-react';
 import { m } from 'framer-motion';
-import { Button, IconButton, Input, Modal, ModalFooter, Tooltip } from '@/components/ui';
+import {
+  Button,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  IconButton,
+  Input,
+  Modal,
+  ModalFooter,
+  Tooltip,
+} from '@/components/ui';
 import { useFileTreeStore } from '../stores/fileTreeStore';
 import { useAppStore } from '@/stores/appStore';
 import {
@@ -14,6 +25,7 @@ import {
   type EntryKind,
 } from '../api/fileSystem';
 import { openFolder, openPath } from '@/lib/documentActions';
+import { dirname } from '@/lib/documentPath';
 import { notify } from '@/stores/uiStore';
 import { TreeNode } from './TreeNode';
 import { errorMessage } from '@/lib/utils';
@@ -31,6 +43,21 @@ function openFromTree(path: string): void {
 interface CreateRequest {
   folder: string;
   kind: EntryKind;
+}
+
+/**
+ * Where the context menu opened on `target` creates entries: inside a folder (its row or one of its
+ * notes), beside a file, or null for the empty space below the rows (the open folder's top level)
+ */
+function menuFolderAt(target: EventTarget): string | null {
+  if (!(target instanceof Element)) return null;
+
+  const node = target.closest<HTMLElement>('[data-path]');
+  const path = node?.dataset.path;
+
+  if (!path) return null;
+
+  return node.dataset.directory === undefined ? dirname(path) : path;
 }
 
 export function FileTree() {
@@ -88,8 +115,19 @@ export function FileTree() {
   }, [rootPath, rootId, loadDirectory]);
 
   const [creating, setCreating] = useState<CreateRequest | null>(null);
-  // Stable, so the memo'd TreeNodes don't all re-render
   const requestCreate = useCallback((folder: string, kind: EntryKind) => setCreating({ folder, kind }), []);
+
+  const [menuFolder, setMenuFolder] = useState<string | null>(null);
+
+  // Runs before Radix opens the menu; it must not preventDefault, or the menu stays shut
+  const recordMenuTarget = (event: React.SyntheticEvent) => setMenuFolder(menuFolderAt(event.target));
+
+  // The trigger is disabled without an open folder, so one of the two is set whenever an item runs
+  const createFromMenu = (kind: EntryKind) => {
+    const folder = menuFolder ?? rootPath;
+
+    if (folder) requestCreate(folder, kind);
+  };
 
   // Creates the entry, shows it in the tree and opens a new file. Returns the message to show, or null on success.
   const createInFolder = useCallback(
@@ -115,10 +153,7 @@ export function FileTree() {
       if (folder === useAppStore.getState().rootPath) {
         void loadDirectory(folder, root);
       } else {
-        // Unloading an expanded folder makes its TreeNode read it again
-        tree.updateNode(folder, { children: undefined, loadError: undefined });
-
-        if (!tree.expandedPaths.has(folder)) tree.toggleExpanded(folder);
+        tree.reloadFolder(folder);
       }
 
       if (kind === 'file') {
@@ -192,41 +227,57 @@ export function FileTree() {
         </div>
       </div>
 
-      {/* Tree content */}
-      <div className="flex-1 overflow-auto py-2">
-        {!rootPath && nodes.length === 0 ? (
-          <m.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center justify-center h-full px-4 text-center"
-          >
-            <FolderOpen className="w-12 h-12 text-text-muted/50 mb-4" />
-            <p className="text-sm text-text-secondary mb-2">No folder open</p>
-            <p className="text-xs text-text-muted mb-4">
-              Open a folder to browse your markdown files
-            </p>
-            <button
-              onClick={() => void openFolder()}
-              className="text-sm text-accent-primary hover:text-accent-hover transition-colors"
-            >
-              Open folder
-            </button>
-          </m.div>
-        ) : (
-          // Keyed by the open folder: a same-name folder's nodes share paths but must not reuse the old TreeNodes
-          <div key={rootId} className="px-1">
-            {nodes.map((node) => (
-              <TreeNode
-                key={node.path}
-                node={node}
-                depth={0}
-                onFileSelect={openFromTree}
-                onCreate={requestCreate}
-              />
-            ))}
+      {/* Tree content: one context menu for every row and the empty space below them */}
+      <ContextMenu>
+        <ContextMenuTrigger
+          asChild
+          disabled={!rootPath}
+          onContextMenu={recordMenuTarget}
+          // A touch long-press opens the menu without a contextmenu event; a mouse click must not re-render the tree
+          onPointerDown={(event) => {
+            if (event.pointerType !== 'mouse') recordMenuTarget(event);
+          }}
+        >
+          <div className="flex-1 overflow-auto py-2">
+            {!rootPath && nodes.length === 0 ? (
+              <m.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="flex flex-col items-center justify-center h-full px-4 text-center"
+              >
+                <FolderOpen className="w-12 h-12 text-text-muted/50 mb-4" />
+                <p className="text-sm text-text-secondary mb-2">No folder open</p>
+                <p className="text-xs text-text-muted mb-4">
+                  Open a folder to browse your markdown files
+                </p>
+                <button
+                  onClick={() => void openFolder()}
+                  className="text-sm text-accent-primary hover:text-accent-hover transition-colors"
+                >
+                  Open folder
+                </button>
+              </m.div>
+            ) : (
+              // Keyed by the open folder: a same-name folder's nodes share paths but must not reuse the old TreeNodes
+              <div key={rootId} className="px-1">
+                {nodes.map((node) => (
+                  <TreeNode
+                    key={node.path}
+                    node={node}
+                    depth={0}
+                    onFileSelect={openFromTree}
+                  />
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </ContextMenuTrigger>
+
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={() => createFromMenu('file')}>New file…</ContextMenuItem>
+          <ContextMenuItem onSelect={() => createFromMenu('folder')}>New folder…</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
 
       <NewEntryDialog request={creating} onClose={closeDialog} onCreate={createInFolder} />
     </div>
