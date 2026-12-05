@@ -6,6 +6,7 @@ import {
   FOLDER_KEY_PREFIX,
   ROOT_KEY,
   ensurePermission,
+  listFolderKeys,
   recallDirectoryHandle,
   recallFileHandle,
   rememberHandle,
@@ -27,10 +28,54 @@ const STANDALONE_PREFIX = 'file://';
  */
 interface OpenFolder {
   readonly handle: FileSystemDirectoryHandle;
+  /** The folder's identity, the key its handle is remembered under (see folderKeyFor) */
+  readonly key: string;
   readonly folders: Map<string, FileSystemDirectoryHandle>;
 }
 
 let openFolder: OpenFolder | null = null;
+
+/**
+ * The folder name a folder path starts with ("notes" for "notes/plan.md"); null for a desktop or standalone
+ * path, a document key, or a path with no folder (an unsaved tab's id).
+ */
+export function folderNameOf(path: string): string | null {
+  if (isDesktopPath(path) || path.startsWith(STANDALONE_PREFIX) || path.startsWith(FOLDER_KEY_PREFIX)) return null;
+
+  const slash = path.indexOf('/');
+
+  return slash > 0 ? path.slice(0, slash) : null;
+}
+
+/** The document key of a folder path in the folder remembered under `folderKey` */
+export function keyInFolder(folderKey: string, path: string): string {
+  return `${folderKey}/${path}`;
+}
+
+/**
+ * What per-document data (word goals) is keyed by: "<folder key>/<path>" for a document of the open folder,
+ * so two folders with the same name keep theirs apart; any other path is unique already and is its own key.
+ * Safe to read in a store selector: the open folder's key never changes while a tab holds one of its paths,
+ * because opening the same folder again keeps its key (folderKeyFor) and opening another one detaches the
+ * old folder's tabs to new paths (openRoot), which re-runs the selector.
+ */
+export function documentKey(path: string): string {
+  return openFolder && folderNameOf(path) === openFolder.handle.name ? keyInFolder(openFolder.key, path) : path;
+}
+
+/**
+ * The document key of a folder path saved before folders had keys, when exactly one of `folders` has the
+ * folder's name; null when none or several do, so the path can't be tied to one folder for certain.
+ */
+export function tiedDocumentKey(path: string, folders: readonly { key: string; name: string }[]): string | null {
+  const name = folderNameOf(path);
+
+  if (name === null) return null;
+
+  const matches = folders.filter((f) => f.name === name);
+
+  return matches.length === 1 ? keyInFolder(matches[0].key, path) : null;
+}
 
 // Store for individual file handles (for files opened via Open File dialog)
 const fileHandleCache = new Map<string, FileSystemFileHandle>();
@@ -51,12 +96,16 @@ export type DetachedDocuments = Map<string, string | null>;
  * belong to that folder are detached from it (see DetachedDocuments); the same folder again keeps them.
  * Call it last, with nothing awaited after it: the caller repoints its tabs before anything reads them.
  */
-async function openRoot(handle: FileSystemDirectoryHandle, openPaths: readonly string[]): Promise<DetachedDocuments> {
+async function openRoot(
+  handle: FileSystemDirectoryHandle,
+  key: string,
+  openPaths: readonly string[]
+): Promise<DetachedDocuments> {
   const previous = openFolder?.handle;
   const replaced = !!previous && !(await previous.isSameEntry(handle));
   const detached: DetachedDocuments = replaced ? await detachDocuments(previous, openPaths) : new Map();
 
-  openFolder = { handle, folders: new Map() };
+  openFolder = { handle, key, folders: new Map() };
 
   return detached;
 }
@@ -101,33 +150,44 @@ export interface OpenedFolder {
 }
 
 /**
- * The key of a recent folder that is the same folder as `handle`, or a new one. Keyed by id, not name:
- * two folders called "docs" are two entries, and picking the same folder again finds its entry.
+ * The key of a remembered folder that is the same folder as `handle`, or a new one. Keyed by id, not name:
+ * two folders called "docs" are two entries, and picking the same folder again finds its key.
  */
-async function folderKeyFor(handle: FileSystemDirectoryHandle, recentKeys: readonly string[]): Promise<string> {
-  for (const key of recentKeys) {
+async function folderKeyFor(handle: FileSystemDirectoryHandle): Promise<string> {
+  if (openFolder && (await isSameFolder(openFolder.handle, handle))) return openFolder.key;
+
+  for (const key of await listFolderKeys()) {
     const known = await recallDirectoryHandle(key);
 
-    if (known && (await known.isSameEntry(handle))) return key;
+    if (known && (await isSameFolder(known, handle))) return key;
   }
 
   return `${FOLDER_KEY_PREFIX}${nanoid(8)}`;
 }
 
+// A remembered handle whose folder is gone may reject; it is then not the folder being opened
+async function isSameFolder(a: FileSystemDirectoryHandle, b: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    return await a.isSameEntry(b);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Asks for a folder and opens it. `recentKeys` are the recent folders' keys, so a folder picked again keeps its key;
+ * Asks for a folder and opens it; a folder picked again keeps its key.
  * `openPaths` are the paths of the open documents (see openRoot).
  */
-export async function openFolderDialog(recentKeys: readonly string[], openPaths: readonly string[]): Promise<OpenedFolder | null> {
+export async function openFolderDialog(openPaths: readonly string[]): Promise<OpenedFolder | null> {
   try {
     const handle = await window.showDirectoryPicker({
       mode: 'readwrite',
     });
 
     void rememberHandle(ROOT_KEY, handle);
-    const key = await folderKeyFor(handle, recentKeys);
+    const key = await folderKeyFor(handle);
     void rememberHandle(key, handle);
-    const detached = await openRoot(handle, openPaths);
+    const detached = await openRoot(handle, key, openPaths);
 
     return { name: handle.name, key, detached };
   } catch (error) {
@@ -149,8 +209,8 @@ export type RememberedFolderResult =
  * or the folder can't be listed (deleted or moved on disk), 'denied' when access wasn't granted.
  * `openPaths` are the paths of the open documents (see openRoot).
  */
-async function openRememberedFolder(key: string, openPaths: readonly string[]): Promise<RememberedFolderResult> {
-  const handle = await recallDirectoryHandle(key);
+async function openRememberedFolder(storedKey: string, openPaths: readonly string[]): Promise<RememberedFolderResult> {
+  const handle = await recallDirectoryHandle(storedKey);
 
   if (!handle) return { status: 'missing' };
 
@@ -163,7 +223,11 @@ async function openRememberedFolder(key: string, openPaths: readonly string[]): 
     return { status: 'missing' };
   }
 
-  const detached = await openRoot(handle, openPaths);
+  // The last session's folder is remembered under ROOT_KEY too; its identity is its folder: key.
+  // Refreshing that key's handle keeps a folder in use from being the one dropped (see rememberHandle).
+  const key = storedKey === ROOT_KEY ? await folderKeyFor(handle) : storedKey;
+  void rememberHandle(key, handle);
+  const detached = await openRoot(handle, key, openPaths);
 
   return { status: 'opened', name: handle.name, handle, detached };
 }

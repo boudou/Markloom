@@ -13,6 +13,7 @@ import {
   writeFile,
   documentName,
   renameEntry,
+  documentKey,
   type DetachedDocuments,
   type EntryKind,
 } from '@/features/file-tree/api/fileSystem';
@@ -60,25 +61,19 @@ export function openDocumentPaths(): string[] {
 }
 
 export async function openFolder(): Promise<void> {
-  const recentKeys = useSettingsStore.getState().recentFolders.map((f) => f.key);
-  const folder = await openFolderDialog(recentKeys, openDocumentPaths());
+  const folder = await openFolderDialog(openDocumentPaths());
 
   if (!folder) return;
   showFolder(folder.name, folder.detached);
   addRecentFolder(folder.key, folder.name);
 }
 
-/** Puts a folder at the top of Recent folders and forgets the handles of folders that fell off the list */
+/**
+ * Puts a folder at the top of Recent folders. The handle of a folder that falls off the list is kept:
+ * its key is the folder's identity, which its documents' word goals are stored under (see documentKey).
+ */
 function addRecentFolder(key: string, name: string): void {
-  const settings = useSettingsStore.getState();
-  const before = settings.recentFolders;
-
-  settings.addRecentFolder({ key, name });
-  const kept = new Set(useSettingsStore.getState().recentFolders.map((f) => f.key));
-
-  for (const folder of before) {
-    if (!kept.has(folder.key)) void forgetHandle(folder.key);
-  }
+  useSettingsStore.getState().addRecentFolder({ key, name });
 }
 
 /**
@@ -236,8 +231,8 @@ export async function saveTab(
     tabs.setTabPath(tabId, newPath);
     tabs.markTabSaved(tabId, content);
 
-    // Goals are keyed by path once a document has one (see WordCountWidget's useGoalKey)
-    if (!tab.path) useSettingsStore.getState().moveWordGoal(tabId, newPath);
+    // Goals are keyed by document key once a document has a path (see WordCountWidget's useGoalKey)
+    if (!tab.path) useSettingsStore.getState().moveWordGoal(tabId, documentKey(newPath));
     notify({ tone: 'success', title: `Saved ${documentName(newPath)}` });
 
     return true;

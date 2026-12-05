@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import type { Orientation, PageSize } from '@/features/export/pipeline/pageGeometry';
+import { tiedDocumentKey } from '@/features/file-tree/api/fileSystem';
 
 export interface RecentFile {
   path: string;
@@ -97,7 +98,10 @@ interface SettingsState {
   // Recent folders, newest first
   recentFolders: RecentFolder[];
 
-  /** Word-count goals, keyed by document path (or tab id for unsaved documents) */
+  /**
+   * Word-count goals, keyed by documentKey (or tab id for unsaved documents). A bare folder path
+   * ("notes/plan.md") is a goal from version 1 that couldn't be tied to one folder (see migrateSettings).
+   */
   wordGoals: Record<string, number>;
 
   /** Versions kept per file in version history */
@@ -160,7 +164,11 @@ interface SettingsState {
   clearRecentFiles: () => void;
   addRecentFolder: (folder: Omit<RecentFolder, 'openedAt'>) => void;
   removeRecentFolder: (key: string) => void;
-  setWordGoal: (key: string, goal: number | null) => void;
+  /**
+   * Sets or (null) removes the goal under `key`. `legacyKey` is the document's bare folder path when its goal
+   * may still be stored there (see wordGoals); that entry is deleted either way, so the document acted on claims it.
+   */
+  setWordGoal: (key: string, goal: number | null, legacyKey: string | null) => void;
   /** Re-keys a goal, e.g. from an unsaved tab's id to the path it was first saved to */
   moveWordGoal: (fromKey: string, toKey: string) => void;
 }
@@ -179,7 +187,7 @@ const MAX_RECENT_FILES = 10;
 
 export const MAX_RECENT_FOLDERS = 8;
 
-const SETTINGS_VERSION = 1;
+const SETTINGS_VERSION = 2;
 
 /** Source pane share in percent: the store clamp, the split handle and its double-click reset read this */
 export const SPLIT_RATIO = { min: 25, max: 75, defaultValue: 50 } as const;
@@ -226,11 +234,23 @@ function copyIfPresent<K extends (typeof KEPT_TOP_LEVEL_KEYS)[number]>(
  * Version 0 also stored theme, feature, panel and recent-file-limit settings and more editor fields,
  * none of which are read any more. The default merge is shallow, so a missing key stays omitted
  * (setting it to undefined would overwrite the default) and `editor` is rebuilt whole.
+ * Version 1 keyed a folder document's word goal by its bare path ("notes/plan.md"), shared by every folder
+ * with that name; a goal moves to its document key when exactly one recent folder has the name. Until
+ * version 2 a folder's handle was forgotten when it fell off that list, so it holds every folder still known.
  */
-function migrateSettings(saved: SavedSettings): Partial<PersistedSettings> {
+function migrateSettings(saved: SavedSettings, version: number): Partial<PersistedSettings> {
   const kept: Partial<PersistedSettings> = {};
 
   for (const key of KEPT_TOP_LEVEL_KEYS) copyIfPresent(saved, kept, key);
+
+  if (version < 2 && kept.wordGoals) {
+    const folders = kept.recentFolders ?? [];
+    const goals: Record<string, number> = {};
+
+    for (const [key, goal] of Object.entries(kept.wordGoals)) goals[tiedDocumentKey(key, folders) ?? key] = goal;
+
+    kept.wordGoals = goals;
+  }
 
   if (saved.editor) {
     kept.editor = {
@@ -270,8 +290,10 @@ export const useSettingsStore = create<SettingsState>()(
       appearance: 'system',
 
       // Word-count goals; null or 0 removes the goal
-      setWordGoal: (key, goal) =>
+      setWordGoal: (key, goal, legacyKey) =>
         set((state) => {
+          if (legacyKey !== null) delete state.wordGoals[legacyKey];
+
           if (goal && goal > 0) state.wordGoals[key] = Math.round(goal);
           else delete state.wordGoals[key];
         }),
@@ -462,7 +484,7 @@ export const useSettingsStore = create<SettingsState>()(
       }),
       // Only saves from an older version reach here.
       // SAFETY: this app wrote the save with JSON.stringify, so a present key has the type it was written with.
-      migrate: (saved) => migrateSettings(saved as SavedSettings),
+      migrate: (saved, version) => migrateSettings(saved as SavedSettings, version),
     }
   )
 );
