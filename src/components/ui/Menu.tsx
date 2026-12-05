@@ -1,5 +1,6 @@
 import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as ContextMenuPrimitive from '@radix-ui/react-context-menu';
 import { cn } from '@/lib/utils';
 import { useMenuHighlight } from './useMenuHighlight';
 
@@ -122,5 +123,50 @@ export const MenuSubContent = forwardRef<
         {children}
       </DropdownMenu.SubContent>
     </DropdownMenu.Portal>
+  );
+});
+
+export const ContextMenu = ContextMenuPrimitive.Root;
+
+export const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
+
+export const ContextMenuContent = forwardRef<
+  HTMLDivElement,
+  ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
+>(function ContextMenuContent({ className, children, ...props }, ref) {
+  const { onFocusCapture, highlight } = useMenuHighlight();
+
+  return (
+    <ContextMenuPrimitive.Portal>
+      <ContextMenuPrimitive.Content
+        ref={ref}
+        onFocusCapture={onFocusCapture}
+        className={cn(
+          'ml-surface ml-float [--ml-origin:var(--radix-context-menu-content-transform-origin)]',
+          'relative z-50 min-w-[170px] p-1 outline-hidden',
+          className
+        )}
+        {...props}
+      >
+        {highlight}
+        {children}
+      </ContextMenuPrimitive.Content>
+    </ContextMenuPrimitive.Portal>
+  );
+});
+
+export const ContextMenuItem = forwardRef<
+  HTMLDivElement,
+  ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item>
+>(function ContextMenuItem({ className, ...props }, ref) {
+  return (
+    <ContextMenuPrimitive.Item
+      ref={ref}
+      className={cn(
+        'relative flex items-center px-2 py-1.5 text-sm text-text-primary rounded-[7px] cursor-default outline-hidden',
+        className
+      )}
+      {...props}
+    />
   );
 });

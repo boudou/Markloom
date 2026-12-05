@@ -95,3 +95,38 @@ test('a name with a slash cannot be created @documents', async ({ page }) => {
   await expect(nameDialog(page).getByRole('alert')).toHaveText("A name can't contain / or \\");
   await expect(nameDialog(page).getByRole('button', { name: 'Create', exact: true })).toBeDisabled();
 });
+
+test('a right-click on the empty space below the rows creates at the top level (#282) @documents', async ({ app, page }) => {
+  // Tall enough that the rows end above the panel's bottom
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  const panel = page.getByRole('complementary', { name: 'Sidebar' }).getByRole('tabpanel');
+  const box = await panel.boundingBox();
+
+  if (!box) throw new Error('The Files panel has no box');
+
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 12, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'New file…' }).click();
+  await expect(nameDialog(page)).toContainText('In e2e-folder');
+  await createNamed(page, 'top');
+
+  await expect(app.tab('top.md')).toHaveAttribute('aria-selected', 'true');
+  expect(await app.readFile('top.md')).toBe('');
+});
+
+test("a right-click on an empty folder's note creates inside that folder (#282) @documents", async ({ app, page }) => {
+  await filesHeader(page).getByRole('button', { name: 'New folder', exact: true }).click();
+  await createNamed(page, 'drafts');
+  await expect(nameDialog(page)).toBeHidden();
+  await app.treeItem('drafts').click();
+
+  const note = app.treeItem('drafts').locator('xpath=..').getByText('Empty folder');
+
+  await expect(note).toBeVisible();
+  await note.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New file…' }).click();
+  await expect(nameDialog(page)).toContainText('In drafts');
+  await createNamed(page, 'x');
+
+  await expect(app.tab('x.md')).toHaveAttribute('aria-selected', 'true');
+  expect(await app.readFile('drafts/x.md')).toBe('');
+});

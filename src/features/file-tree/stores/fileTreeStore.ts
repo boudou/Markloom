@@ -23,6 +23,21 @@ interface FileTreeState {
   setSelected: (path: string | null) => void;
   setLoading: (loading: boolean) => void;
   updateNode: (path: string, updates: Partial<FileNode>) => void;
+  /** Drops a folder's loaded entries and expands it, so its TreeNode reads it again */
+  reloadFolder: (path: string) => void;
+}
+
+/** The node at `path`, searched depth-first through the loaded folders */
+function findNode(nodes: FileNode[], path: string): FileNode | undefined {
+  for (const node of nodes) {
+    if (node.path === path) return node;
+
+    const found = node.children && findNode(node.children, path);
+
+    if (found) return found;
+  }
+
+  return undefined;
 }
 
 export const useFileTreeStore = create<FileTreeState>()(
@@ -71,23 +86,22 @@ export const useFileTreeStore = create<FileTreeState>()(
 
     updateNode: (path, updates) =>
       set((state) => {
-        const updateNodeRecursive = (nodes: FileNode[]): boolean => {
-          for (const node of nodes) {
-            if (node.path === path) {
-              Object.assign(node, updates);
+        const node = findNode(state.nodes, path);
 
-              return true;
-            }
+        if (node) Object.assign(node, updates);
+      }),
 
-            if (node.children && updateNodeRecursive(node.children)) {
-              return true;
-            }
-          }
+    reloadFolder: (path) =>
+      set((state) => {
+        const node = findNode(state.nodes, path);
 
-          return false;
-        };
+        // A folder inside a collapsed one isn't loaded: it is read fresh when its parent expands
+        if (node) {
+          node.children = undefined;
+          node.loadError = undefined;
+        }
 
-        updateNodeRecursive(state.nodes);
+        state.expandedPaths.add(path);
       }),
   }))
 );

@@ -1,16 +1,11 @@
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { X, Plus } from 'lucide-react';
-import * as ContextMenu from '@radix-ui/react-context-menu';
 import { cn } from '@/lib/utils';
 import { useTabsStore } from '../stores';
-import { IconButton, Tooltip } from '@/components/ui';
-import { useMenuHighlight } from '@/components/ui/useMenuHighlight';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, IconButton, Tooltip } from '@/components/ui';
 import { newDocument, requestCloseTabs } from '@/lib/documentActions';
 import { shortcutHint } from '@/lib/shortcuts';
-
-const menuItemClass =
-  'relative flex items-center px-2 py-1.5 text-sm text-text-primary rounded-[7px] cursor-default outline-hidden';
 
 // The key a focused tab closes on, also announced through aria-keyshortcuts
 const CLOSE_TAB_KEY = 'Delete';
@@ -91,11 +86,9 @@ function TabItem({ id, isActive, onSelect, onKeyDown, onClose, onCloseOthers, on
     })
   );
 
-  const { onFocusCapture, highlight } = useMenuHighlight();
-
   return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
         <div
           className={cn(
             'group relative flex items-center gap-1.5 pl-3 pr-1.5 border-r border-rule',
@@ -150,25 +143,13 @@ function TabItem({ id, isActive, onSelect, onKeyDown, onClose, onCloseOthers, on
             <X className="w-3 h-3" />
           </button>
         </div>
-      </ContextMenu.Trigger>
+      </ContextMenuTrigger>
 
-      <ContextMenu.Portal>
-        <ContextMenu.Content
-          onFocusCapture={onFocusCapture}
-          className="ml-surface ml-float [--ml-origin:var(--radix-context-menu-content-transform-origin)] relative z-50 min-w-[170px] p-1 outline-hidden"
-        >
-          {highlight}
-          <ContextMenu.Item className={menuItemClass} onSelect={onClose}>
-            Close
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItemClass} onSelect={onCloseOthers}>
-            Close others
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItemClass} onSelect={onCloseAll}>
-            Close all
-          </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={onClose}>Close</ContextMenuItem>
+        <ContextMenuItem onSelect={onCloseOthers}>Close others</ContextMenuItem>
+        <ContextMenuItem onSelect={onCloseAll}>Close all</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

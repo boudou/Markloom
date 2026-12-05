@@ -10,6 +10,6 @@ export { Input, type InputProps } from './Input';
 
 export { Kbd } from './Kbd';
 
-export { Menu, MenuTrigger, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubTrigger, MenuSubContent } from './Menu';
+export { Menu, MenuTrigger, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubTrigger, MenuSubContent, ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './Menu';
 
 export { Toaster } from './Toaster';
