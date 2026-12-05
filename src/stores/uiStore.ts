@@ -33,6 +33,10 @@ interface UiState {
   editorCommands: EditorCommands | null;
   setEditorCommands: (commands: EditorCommands | null) => void;
 
+  // Whether the caret of the editor that publishes editorCommands is in a table (the palette's Table group)
+  caretInTable: boolean;
+  setCaretInTable: (inTable: boolean) => void;
+
   // A 1-based source line for the editor showing a tab. 'reveal' scrolls there and focuses the
   // editor (search results, "Show line N", Export's "Show"); 'cursor' only moves the cursor
   // (a Contents click, where the rendered document scrolls itself). Every editor acts on it: the
@@ -76,6 +80,11 @@ export const useUiStore = create<UiState>()((set, get) => ({
 
   editorCommands: null,
   setEditorCommands: (editorCommands) => set({ editorCommands }),
+
+  caretInTable: false,
+  setCaretInTable: (caretInTable) => {
+    if (get().caretInTable !== caretInTable) set({ caretInTable });
+  },
 
   lineRequest: null,
   navigateToLine: (tabId, line) => set({ lineRequest: { tabId, line, kind: 'reveal' } }),

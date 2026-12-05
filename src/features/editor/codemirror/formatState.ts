@@ -2,6 +2,7 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { isInTable } from './table';
 import { EMPTY_FORMAT_STATE, sameFormatState, type FormatFlag, type FormatState } from '../types';
 
 const INLINE_NODES: Record<string, FormatFlag> = {
@@ -24,6 +25,7 @@ export function sourceFormatState(state: EditorState): FormatState {
     if (node.name === 'Blockquote') result.quote = true;
   }
 
+  result.table = isInTable(state, head);
   const text = state.doc.lineAt(head).text;
   const heading = text.match(/^(#{1,6})\s/);
 
@@ -50,15 +52,19 @@ export function selectionReporter(report: (text: string) => void) {
   });
 }
 
-/** Calls `report` whenever the format at the cursor changes. */
+/**
+ * Calls `report` whenever the format at the cursor changes. Nothing is known to have been reported
+ * at first: the editor may already have announced a restored caret (inside a table, say), so the
+ * first update always reports.
+ */
 export function formatStateReporter(report: (state: FormatState) => void) {
-  let last = EMPTY_FORMAT_STATE;
+  let last: FormatState | null = null;
 
   return EditorView.updateListener.of((update) => {
     if (!update.selectionSet && !update.docChanged && !update.focusChanged) return;
     const next = sourceFormatState(update.state);
 
-    if (!sameFormatState(next, last)) {
+    if (!last || !sameFormatState(next, last)) {
       last = next;
       report(next);
     }

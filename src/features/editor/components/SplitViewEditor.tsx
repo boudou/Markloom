@@ -24,7 +24,7 @@ import { useLineRequest } from '../codemirror/useLineRequest';
 import { useEditorFocusRequest } from '../hooks/useEditorFocusRequest';
 import { diagramErrorLines, diagramErrorTheme, setDiagramErrorLines } from '../codemirror/diagramErrors';
 import type { EditorCommands, FormatState } from '../types';
-import { formatStateReporter, selectedSource, selectionReporter } from '../codemirror/formatState';
+import { formatStateReporter, selectedSource, selectionReporter, sourceFormatState } from '../codemirror/formatState';
 import { setSelectedText } from '@/features/word-count';
 import { codeSpellcheck } from '../codemirror/codeSpellcheck';
 import { focusEditing } from '../codemirror/focus';
@@ -137,9 +137,11 @@ export function SplitViewEditor({ onCommands, onFormatState }: SplitViewEditorPr
       flush: () => {},
       selectionMarkdown: () => selectedSource(view.state),
     });
+    // The view may open with a restored caret (inside a table, say) before any update reports it
+    onFormatState(sourceFormatState(view.state));
 
     return () => onCommands(null);
-  }, [view, onCommands]);
+  }, [view, onCommands, onFormatState]);
 
   useSyncScroll({ editorView: view, previewRef, previewContentRef, previewReady: !isBlank && !focusMode });
 
