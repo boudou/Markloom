@@ -128,7 +128,7 @@ test('a find match inside a nested token keeps the token colour (#277) @code @ed
 
   // Every piece of the run, the match's included, keeps the substitution nested in the string
   for (const piece of await subst.all()) {
-    expect(await piece.evaluate((element) => element.parentElement?.closest('.hljs-string') !== null)).toBe(true);
+    expect(await piece.evaluate((element) => element.parentElement?.closest('.hljs-string') instanceof Element)).toBe(true);
     expect(await color(piece)).toBe(SYMBOL);
   }
 
@@ -193,6 +193,45 @@ test('typing outside a code block runs no highlight pass (#276) @code @editing',
   await page.keyboard.press('End');
   await page.keyboard.type(' // x');
   await expect(typed.locator('.hljs-comment')).toHaveText('// x');
+  await expect.poll(async () => (await highlightPasses(page)).length).toBeGreaterThan(0);
+});
+
+test('stepping through find matches and recounting run no highlight pass (#295) @code @editing', async ({ app, page }) => {
+  test.skip(app.editorMode !== 'wysiwyg', 'the highlight plugin runs in rich text only; the preview colours code on its own render');
+
+  await expect(block(app, 'interface Owl').locator('.hljs-keyword')).toHaveText('interface');
+  await app.editingSurface().click();
+  await page.keyboard.press('ControlOrMeta+f');
+
+  const bar = page.getByRole('search', { name: 'Find in document' });
+  const find = bar.getByRole('textbox', { name: 'Find' });
+
+  await expect(find).toBeFocused();
+  // `hoots`, `hoot(`, `"hoo"` and `` `hoo ``: every match is in a code block
+  await page.keyboard.type('hoo');
+  await expect(bar).toContainText('1 of 4');
+  await countHighlightPasses(page);
+
+  // The current match moves; the match edges, which cut the colour runs, stay
+  await page.keyboard.press('Enter');
+  await expect(bar).toContainText('2 of 4');
+  await page.keyboard.press('Enter');
+  await expect(bar).toContainText('3 of 4');
+  await page.keyboard.press('Shift+Enter');
+  await expect(bar).toContainText('2 of 4');
+
+  // An edit outside the code blocks: the recount after the pause finds the same matches
+  await app.placeCursorAfter('Code colours');
+  await page.keyboard.type(' x');
+  await expect(app.rendered().locator('h1')).toHaveText('Code colours x');
+  await page.waitForTimeout(500);
+  expect(await highlightPasses(page)).toEqual([]);
+
+  // The counter does count: a new query moves the edges
+  await find.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('t');
+  await expect(bar).toContainText('of 2');
   await expect.poll(async () => (await highlightPasses(page)).length).toBeGreaterThan(0);
 });
 
