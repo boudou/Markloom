@@ -155,18 +155,32 @@ export const ContextMenuContent = forwardRef<
   );
 });
 
-export const ContextMenuItem = forwardRef<
-  HTMLDivElement,
-  ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item>
->(function ContextMenuItem({ className, ...props }, ref) {
+interface ContextMenuItemProps extends ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item> {
+  hint?: string;
+  /** A second line, such as why a disabled item can't be used */
+  description?: string;
+}
+
+export const ContextMenuItem = forwardRef<HTMLDivElement, ContextMenuItemProps>(function ContextMenuItem(
+  { hint, description, children, className, ...props },
+  ref
+) {
   return (
     <ContextMenuPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex items-center px-2 py-1.5 text-sm text-text-primary rounded-[7px] cursor-default outline-hidden',
+        'relative flex items-start px-2 py-1.5 text-sm text-text-primary rounded-[7px] cursor-default outline-hidden',
+        // Muted text, not opacity: the reason under a disabled item must stay readable
+        'data-disabled:text-text-muted',
         className
       )}
       {...props}
-    />
+    >
+      <span className="flex-1 min-w-0">
+        <span className="block">{children}</span>
+        {description && <span className="block text-xs text-text-muted">{description}</span>}
+      </span>
+      {hint && <span className="text-xs text-text-muted tabular-nums pl-4">{hint}</span>}
+    </ContextMenuPrimitive.Item>
   );
 });

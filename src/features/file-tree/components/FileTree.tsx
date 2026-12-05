@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderOpen, RefreshCw, AlertCircle, FilePlus, FolderPlus } from 'lucide-react';
 import { m } from 'framer-motion';
 import {
@@ -18,13 +18,15 @@ import { useAppStore } from '@/stores/appStore';
 import {
   readDirectory,
   isFileSystemSupported,
+  isDesktopPath,
   documentName,
   createEntry,
   documentFileName,
   entryNameProblem,
+  renameBlocker,
   type EntryKind,
 } from '../api/fileSystem';
-import { openFolder, openPath } from '@/lib/documentActions';
+import { openFolder, openPath, renameDocumentPath } from '@/lib/documentActions';
 import { dirname } from '@/lib/documentPath';
 import { notify } from '@/stores/uiStore';
 import { TreeNode } from './TreeNode';
@@ -39,17 +41,21 @@ function openFromTree(path: string): void {
   void openPath(path);
 }
 
-/** A new file or folder waiting for its name */
-interface CreateRequest {
-  folder: string;
+/** A name the dialog asks for: a new file or folder in `folder`, or a new name for the entry at `path` */
+type NameRequest =
+  | { action: 'create'; folder: string; kind: EntryKind }
+  | { action: 'rename'; path: string; kind: EntryKind };
+
+/** The tree entry under the context menu or the F2 key */
+interface TreeTarget {
+  path: string;
   kind: EntryKind;
+  /** On the entry's own row, not on one of a folder's notes (Empty folder, Couldn't read) */
+  onRow: boolean;
 }
 
-/**
- * Where the context menu opened on `target` creates entries: inside a folder (its row or one of its
- * notes), beside a file, or null for the empty space below the rows (the open folder's top level)
- */
-function menuFolderAt(target: EventTarget): string | null {
+/** The entry `target` is in, or null for the empty space below the rows (the open folder's top level) */
+function treeTargetAt(target: EventTarget): TreeTarget | null {
   if (!(target instanceof Element)) return null;
 
   const node = target.closest<HTMLElement>('[data-path]');
@@ -57,7 +63,30 @@ function menuFolderAt(target: EventTarget): string | null {
 
   if (!path) return null;
 
-  return node.dataset.directory === undefined ? dirname(path) : path;
+  const row = node.querySelector(':scope > button');
+
+  return { path, kind: node.dataset.directory === undefined ? 'file' : 'folder', onRow: !!row?.contains(target) };
+}
+
+/** Where a menu opened on `target` creates entries: inside a folder (its row or one of its notes), beside a file */
+function createFolderOf(target: TreeTarget): string {
+  return target.kind === 'folder' ? target.path : dirname(target.path);
+}
+
+/** The text after the name's last dot, or 'md' when it has none */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+
+  return dot > 0 ? name.slice(dot + 1) : 'md';
+}
+
+/** The entry name the dialog's text gives: a file keeps a document extension (a renamed one keeps its own) */
+function entryNameFor(request: NameRequest, rawName: string): string {
+  if (request.kind === 'folder') return rawName.trim();
+
+  return request.action === 'rename'
+    ? documentFileName(rawName, extensionOf(documentName(request.path)))
+    : documentFileName(rawName);
 }
 
 export function FileTree() {
@@ -114,26 +143,56 @@ export function FileTree() {
     }
   }, [rootPath, rootId, loadDirectory]);
 
-  const [creating, setCreating] = useState<CreateRequest | null>(null);
-  const requestCreate = useCallback((folder: string, kind: EntryKind) => setCreating({ folder, kind }), []);
+  const [naming, setNaming] = useState<NameRequest | null>(null);
+  const requestCreate = useCallback((folder: string, kind: EntryKind) => setNaming({ action: 'create', folder, kind }), []);
 
-  const [menuFolder, setMenuFolder] = useState<string | null>(null);
+  const [menuTarget, setMenuTarget] = useState<TreeTarget | null>(null);
 
   // Runs before Radix opens the menu; it must not preventDefault, or the menu stays shut
-  const recordMenuTarget = (event: React.SyntheticEvent) => setMenuFolder(menuFolderAt(event.target));
+  const recordMenuTarget = (event: React.SyntheticEvent) => setMenuTarget(treeTargetAt(event.target));
 
   // The trigger is disabled without an open folder, so one of the two is set whenever an item runs
   const createFromMenu = (kind: EntryKind) => {
-    const folder = menuFolder ?? rootPath;
+    const folder = menuTarget ? createFolderOf(menuTarget) : rootPath;
 
     if (folder) requestCreate(folder, kind);
   };
 
+  // A row that can't be renamed here says why; the desktop bridge has no rename yet, so its rows offer none
+  const renameTarget = menuTarget?.onRow && !isDesktopPath(menuTarget.path) ? menuTarget : null;
+  const renameReason = renameTarget ? renameBlocker(renameTarget.path, renameTarget.kind) : null;
+
+  // F2 on a focused row, like a file manager; a local key of the tree, so it isn't in the shortcut table
+  const renameFromKey = (event: React.KeyboardEvent) => {
+    if (event.key !== 'F2' || !rootPath) return;
+
+    const target = treeTargetAt(event.target);
+
+    if (!target?.onRow || isDesktopPath(target.path)) return;
+
+    event.preventDefault();
+    const reason = renameBlocker(target.path, target.kind);
+
+    if (reason) notify({ tone: 'info', title: reason });
+    else setNaming({ action: 'rename', path: target.path, kind: target.kind });
+  };
+
+  // Shows a changed folder again: the open folder is read anew, a folder inside it reloads its children
+  const showChanged = useCallback(
+    (folder: string, root: number) => {
+      if (folder === useAppStore.getState().rootPath) {
+        void loadDirectory(folder, root);
+      } else {
+        useFileTreeStore.getState().reloadFolder(folder);
+      }
+    },
+    [loadDirectory]
+  );
+
   // Creates the entry, shows it in the tree and opens a new file. Returns the message to show, or null on success.
   const createInFolder = useCallback(
-    async ({ folder, kind }: CreateRequest, rawName: string): Promise<string | null> => {
+    async (folder: string, kind: EntryKind, name: string): Promise<string | null> => {
       const root = useFileTreeStore.getState().rootId;
-      const name = kind === 'file' ? documentFileName(rawName) : rawName.trim();
       const path = `${folder}/${name}`;
       let result: 'created' | 'exists';
 
@@ -145,28 +204,63 @@ export function FileTree() {
 
       if (result === 'exists') return `${name} already exists in ${documentName(folder)}`;
 
-      const tree = useFileTreeStore.getState();
-
       // Another folder opened meanwhile: its tree has nothing to show
-      if (tree.rootId !== root) return null;
+      if (useFileTreeStore.getState().rootId !== root) return null;
 
-      if (folder === useAppStore.getState().rootPath) {
-        void loadDirectory(folder, root);
-      } else {
-        tree.reloadFolder(folder);
-      }
+      showChanged(folder, root);
 
       if (kind === 'file') {
-        tree.setSelected(path);
+        useFileTreeStore.getState().setSelected(path);
         void openPath(path);
       }
 
       return null;
     },
-    [loadDirectory]
+    [showChanged]
   );
 
-  const closeDialog = useCallback(() => setCreating(null), []);
+  // Renames the entry, moves its open tabs and shows it in the tree. Returns the message to show, or null on success.
+  const renameInFolder = useCallback(
+    async (path: string, kind: EntryKind, name: string): Promise<string | null> => {
+      const oldName = documentName(path);
+
+      if (name === oldName) return null;
+
+      const root = useFileTreeStore.getState().rootId;
+      const folder = dirname(path);
+      const to = `${folder}/${name}`;
+      let result: 'renamed' | 'exists';
+
+      try {
+        result = await renameDocumentPath(path, to, kind);
+      } catch (error) {
+        return `Couldn't rename ${oldName}: ${errorMessage(error)}`;
+      }
+
+      if (result === 'exists') return `${name} already exists in ${documentName(folder)}`;
+
+      if (useFileTreeStore.getState().rootId !== root) return null;
+
+      showChanged(folder, root);
+      useFileTreeStore.getState().setSelected(to);
+
+      return null;
+    },
+    [showChanged]
+  );
+
+  const submitName = useCallback(
+    (request: NameRequest, rawName: string): Promise<string | null> => {
+      const name = entryNameFor(request, rawName);
+
+      return request.action === 'create'
+        ? createInFolder(request.folder, request.kind, name)
+        : renameInFolder(request.path, request.kind, name);
+    },
+    [createInFolder, renameInFolder]
+  );
+
+  const closeDialog = useCallback(() => setNaming(null), []);
 
   // Show browser compatibility warning
   if (!isSupported) {
@@ -238,7 +332,7 @@ export function FileTree() {
             if (event.pointerType !== 'mouse') recordMenuTarget(event);
           }}
         >
-          <div className="flex-1 overflow-auto py-2">
+          <div className="flex-1 overflow-auto py-2" onKeyDown={renameFromKey}>
             {!rootPath && nodes.length === 0 ? (
               <m.div
                 initial={{ opacity: 0, y: 10 }}
@@ -276,44 +370,59 @@ export function FileTree() {
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => createFromMenu('file')}>New file…</ContextMenuItem>
           <ContextMenuItem onSelect={() => createFromMenu('folder')}>New folder…</ContextMenuItem>
+          {renameTarget && (
+            <ContextMenuItem
+              disabled={!!renameReason}
+              description={renameReason ?? undefined}
+              hint="F2"
+              onSelect={() => setNaming({ action: 'rename', path: renameTarget.path, kind: renameTarget.kind })}
+            >
+              Rename…
+            </ContextMenuItem>
+          )}
         </ContextMenuContent>
       </ContextMenu>
 
-      <NewEntryDialog request={creating} onClose={closeDialog} onCreate={createInFolder} />
+      <NameDialog request={naming} onClose={closeDialog} onSubmit={submitName} />
     </div>
   );
 }
 
-interface NewEntryDialogProps {
-  request: CreateRequest | null;
+interface NameDialogProps {
+  request: NameRequest | null;
   onClose: () => void;
-  /** Resolves to the message to show, or null once the entry exists */
-  onCreate: (request: CreateRequest, name: string) => Promise<string | null>;
+  /** Resolves to the message to show, or null once the entry is created or renamed */
+  onSubmit: (request: NameRequest, name: string) => Promise<string | null>;
 }
 
-/** Asks for the name of a new file or folder; stays open with the reason when it can't be created */
-function NewEntryDialog({ request, onClose, onCreate }: NewEntryDialogProps) {
+/** Asks for the name of a new file or folder, or the new name of one; stays open with the reason when that fails */
+function NameDialog({ request, onClose, onSubmit }: NameDialogProps) {
   const [name, setName] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The last request, so the texts stay put while the dialog animates out
+  const [shown, setShown] = useState<NameRequest | null>(null);
+  // The rename request whose name was selected on focus; later focus keeps the user's selection
+  const selectedFor = useRef<NameRequest | null>(null);
 
-  useEffect(() => {
-    if (request) {
-      setName('');
-      setFailure(null);
-      setBusy(false);
-    }
-  }, [request]);
+  // Reset while rendering, not in an effect: the field must hold the current name when the dialog focuses it
+  if (request && request !== shown) {
+    setShown(request);
+    setName(request.action === 'rename' ? documentName(request.path) : '');
+    setFailure(null);
+    setBusy(false);
+  }
 
-  const isFile = request?.kind === 'file';
-  const problem = request ? entryNameProblem(name, request.kind) : null;
-  // An empty field says nothing yet; Create stays disabled
+  const isFile = shown?.kind === 'file';
+  const isRename = shown?.action === 'rename';
+  const problem = shown ? entryNameProblem(name, shown.kind) : null;
+  // An empty field says nothing yet; the submit button stays disabled
   const message = (name.trim() ? problem : null) ?? failure;
-  const fileName = isFile && !problem ? documentFileName(name) : null;
+  const entryName = isFile && shown && !problem ? entryNameFor(shown, name) : null;
 
-  const submit = async (target: CreateRequest) => {
+  const submit = async (target: NameRequest) => {
     setBusy(true);
-    const result = await onCreate(target, name);
+    const result = await onSubmit(target, name);
 
     setBusy(false);
 
@@ -321,12 +430,25 @@ function NewEntryDialog({ request, onClose, onCreate }: NewEntryDialogProps) {
     else setFailure(result);
   };
 
+  // Selects the name without its extension, so typing replaces just that
+  const selectName = (input: HTMLInputElement) => {
+    if (!request || request.action !== 'rename' || selectedFor.current === request) return;
+
+    selectedFor.current = request;
+    const dot = input.value.lastIndexOf('.');
+
+    input.setSelectionRange(0, request.kind === 'file' && dot > 0 ? dot : input.value.length);
+  };
+
+  const title = isRename ? (isFile ? 'Rename file' : 'Rename folder') : isFile ? 'New file' : 'New folder';
+  const folder = shown ? (shown.action === 'rename' ? dirname(shown.path) : shown.folder) : null;
+
   return (
     <Modal
       open={!!request}
       onOpenChange={(open) => !open && onClose()}
-      title={isFile ? 'New file' : 'New folder'}
-      description={request ? `In ${documentName(request.folder)}` : undefined}
+      title={title}
+      description={folder ? `In ${documentName(folder)}` : undefined}
       size="sm"
     >
       <form
@@ -342,6 +464,7 @@ function NewEntryDialog({ request, onClose, onCreate }: NewEntryDialogProps) {
           <Input
             data-autofocus
             value={name}
+            onFocus={(e) => selectName(e.currentTarget)}
             onChange={(e) => {
               setName(e.target.value);
               setFailure(null);
@@ -350,7 +473,11 @@ function NewEntryDialog({ request, onClose, onCreate }: NewEntryDialogProps) {
             className="mt-1.5"
           />
         </label>
-        {fileName && fileName !== name.trim() && <p className="text-xs text-text-muted">Creates {fileName}</p>}
+        {entryName && entryName !== name.trim() && (
+          <p className="text-xs text-text-muted">
+            {isRename ? 'Renames to' : 'Creates'} {entryName}
+          </p>
+        )}
         {message && (
           <p role="alert" className="text-xs text-error-text">
             {message}
@@ -361,7 +488,7 @@ function NewEntryDialog({ request, onClose, onCreate }: NewEntryDialogProps) {
             Cancel
           </Button>
           <Button type="submit" disabled={!!problem || busy}>
-            Create
+            {isRename ? 'Rename' : 'Create'}
           </Button>
         </ModalFooter>
       </form>
