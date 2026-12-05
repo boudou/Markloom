@@ -883,6 +883,55 @@ test.describe('images after Save As (#273)', () => {
   });
 });
 
+test('an image resolves after Save As into a subfolder of the open folder that has it (#288) @rich-text @images', async ({ app, page }) => {
+  await app.openFile('missing-image.md');
+
+  const rendered = app.rendered();
+
+  for (const alt of ['Gone lantern', 'Gone HTML lantern']) {
+    await expect(rendered.getByRole('img', { name: `Image not found: ${alt}`, exact: true })).toBeVisible();
+  }
+
+  // sub/assets holds the images the document names; Save As picks sub/saved-inside.md
+  await page.evaluate(async (folderName) => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(folderName);
+    const picture = await (await (await folder.getDirectoryHandle('assets')).getFileHandle('pic.png')).getFile();
+    const sub = await folder.getDirectoryHandle('sub', { create: true });
+    const assets = await sub.getDirectoryHandle('assets', { create: true });
+
+    for (const name of ['gone-lantern.png', 'gone-html.png']) {
+      const writable = await (await assets.getFileHandle(name, { create: true })).createWritable();
+
+      await writable.write(await picture.arrayBuffer());
+      await writable.close();
+    }
+
+    Object.defineProperty(window, 'showSaveFilePicker', {
+      configurable: true,
+      value: async () => sub.getFileHandle('saved-inside.md', { create: true }),
+    });
+  }, FOLDER_NAME);
+
+  await page.keyboard.press('ControlOrMeta+Shift+s');
+  await expect(page.getByRole('tablist', { name: 'Open documents' }).getByRole('tab', { name: 'saved-inside.md', exact: true })).toBeVisible();
+
+  for (const alt of ['Gone lantern', 'Gone HTML lantern']) {
+    const image = rendered.getByRole('img', { name: alt, exact: true });
+
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true);
+    await expect(rendered.getByRole('img', { name: new RegExp(`^Image not found: ${alt}`) })).toHaveCount(0);
+  }
+
+  const saved = await page.evaluate(async (folderName) => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(folderName);
+
+    return (await (await (await folder.getDirectoryHandle('sub')).getFileHandle('saved-inside.md')).getFile()).text();
+  }, FOLDER_NAME);
+
+  expect(saved).toContain('![Gone lantern](assets/gone-lantern.png)');
+});
+
 test("a document's HTML can't set the app's image markers (#287) @rich-text @images", async ({ app }) => {
   await app.openFile('marked-image.md');
 
