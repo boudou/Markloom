@@ -30,7 +30,7 @@ import { codeSpellcheck } from '../codemirror/codeSpellcheck';
 import { focusEditing } from '../codemirror/focus';
 import { usePreservedEditorState } from '../codemirror/documentStates';
 import { htmlHasText, htmlPaste } from '../codemirror/htmlPaste';
-import { curlyQuoteTyping, markdownPairs } from '../codemirror/smartTyping';
+import { curlyQuoteTyping, emojiCompletion, markdownPairs } from '../codemirror/smartTyping';
 
 interface SplitViewEditorProps {
   onCommands: (commands: EditorCommands | null) => void;
@@ -60,6 +60,8 @@ const basicSetupFor = (lineNumbers: boolean, autoPairs: boolean) => ({
   closeBrackets: autoPairs,
   closeBracketsKeymap: autoPairs,
   autocompletion: false,
+  // emojiCompletion binds its own keys; this one's Ctrl-Space and Mac Alt-i / Alt-` would be swallowed
+  completionKeymap: false,
   rectangularSelection: true,
   crosshairCursor: false,
   highlightSelectionMatches: false,
@@ -105,6 +107,7 @@ export function SplitViewEditor({ onCommands, onFormatState }: SplitViewEditorPr
       htmlPaste,
       markdownPairs,
       curlyQuoteTyping,
+      emojiCompletion,
       highlightSelectionMatches(),
       sourceAttributes,
       diagramErrorLines,

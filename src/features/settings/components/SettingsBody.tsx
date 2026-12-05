@@ -25,6 +25,7 @@ import {
   selectAppearance,
   selectAutoPairs,
   selectCurlyQuotes,
+  selectEmojiShortcodes,
   useSettingsStore,
 } from '@/stores/settingsStore';
 import { UpdatesSection } from './UpdatesSection';
@@ -122,6 +123,7 @@ function EditorSection() {
   const lineNumbers = useSettingsStore((s) => s.editor.lineNumbers);
   const autoPairs = useSettingsStore(selectAutoPairs);
   const curlyQuotes = useSettingsStore(selectCurlyQuotes);
+  const emojiShortcodes = useSettingsStore(selectEmojiShortcodes);
   const syncScroll = useSettingsStore((s) => s.syncScroll);
   const pageWidth = useSettingsStore((s) => s.pageWidth);
   const autoSave = useSettingsStore((s) => s.autoSave);
@@ -130,6 +132,7 @@ function EditorSection() {
   const setLineNumbers = useSettingsStore((s) => s.setLineNumbers);
   const setAutoPairs = useSettingsStore((s) => s.setAutoPairs);
   const setCurlyQuotes = useSettingsStore((s) => s.setCurlyQuotes);
+  const setEmojiShortcodes = useSettingsStore((s) => s.setEmojiShortcodes);
   const setSyncScroll = useSettingsStore((s) => s.setSyncScroll);
   const setPageWidth = useSettingsStore((s) => s.setPageWidth);
   const setAutoSaveInterval = useSettingsStore((s) => s.setAutoSaveInterval);
@@ -166,6 +169,12 @@ function EditorSection() {
           hint={`Typing " or ' writes “ ” or ‘ ’ into the document, except in code, links and math`}
           checked={curlyQuotes}
           onChange={setCurlyQuotes}
+        />
+        <CheckboxRow
+          label="Emoji shortcodes"
+          hint="Markdown editor: typing : and a name, such as :smile, offers matching emoji"
+          checked={emojiShortcodes}
+          onChange={setEmojiShortcodes}
         />
         <CheckboxRow
           label="Scroll panes together"
