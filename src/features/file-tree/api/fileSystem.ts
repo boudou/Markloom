@@ -862,6 +862,40 @@ async function isNameTaken(dir: FileSystemDirectoryHandle, name: string): Promis
   }
 }
 
+// ---------------------------------------------------------------------------
+// Deleting from the file tree
+
+/**
+ * Deletes a file, or a folder with everything in it, from the open folder. For good: the File System
+ * Access API has no recycle bin. A desktop path or a file opened on its own is refused.
+ */
+export async function deleteEntry(path: string, kind: EntryKind): Promise<void> {
+  if (isDesktopPath(path) || path.startsWith(STANDALONE_PREFIX)) throw new Error("Deleting isn't available for this file");
+
+  const { dirParts, name } = folderPartsOf(path);
+
+  try {
+    // A folder that isn't empty needs recursive, or removeEntry rejects with an InvalidModificationError
+    await inFolder(dirParts, { create: false }, (dir) => dir.removeEntry(name, { recursive: kind === 'folder' }));
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      throw new Error(`${kind === 'folder' ? 'Folder' : 'File'} not found: ${path}`);
+    }
+
+    throw error;
+  }
+
+  if (kind === 'folder') forgetFolderTree(currentFolder(), path);
+}
+
+// Drops the cached handles of a deleted folder and the folders inside it: a handle to a deleted folder
+// rejects every call with a NotFoundError, which isNameTaken would read as "free"
+function forgetFolderTree({ folders }: OpenFolder, path: string): void {
+  for (const key of folders.keys()) {
+    if (key === path || key.startsWith(`${path}/`)) folders.delete(key);
+  }
+}
+
 /** Whether the file can be reached; checks its version, so no contents are loaded */
 export async function fileExists(path: string): Promise<boolean> {
   try {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { FolderOpen, RefreshCw, AlertCircle, FilePlus, FolderPlus } from 'lucide-react';
 import { m } from 'framer-motion';
 import {
@@ -26,15 +26,19 @@ import {
   renameBlocker,
   type EntryKind,
 } from '../api/fileSystem';
-import { openFolder, openPath, renameDocumentPath } from '@/lib/documentActions';
+import { deleteDocumentPath, openFolder, openPath, renameDocumentPath } from '@/lib/documentActions';
 import { dirname } from '@/lib/documentPath';
 import { notify } from '@/stores/uiStore';
 import { TreeNode } from './TreeNode';
+import type { DeleteRequest } from './DeleteEntryDialog';
 import { errorMessage } from '@/lib/utils';
 
 // Each read of the open folder takes the next number; only the latest may change the tree or report an error.
 // Kept outside the component so a read from before the sidebar remounted the tree is still superseded.
 let latestLoad = 0;
+
+// The confirmation loads when the first delete is asked for
+const DeleteEntryDialog = lazy(() => import('./DeleteEntryDialog').then((m) => ({ default: m.DeleteEntryDialog })));
 
 // Module-level, so the memo'd TreeNodes get the same callback on every render
 function openFromTree(path: string): void {
@@ -46,7 +50,7 @@ type NameRequest =
   | { action: 'create'; folder: string; kind: EntryKind }
   | { action: 'rename'; path: string; kind: EntryKind };
 
-/** The tree entry under the context menu or the F2 key */
+/** The tree entry under the context menu, or under the F2 or Delete key */
 interface TreeTarget {
   path: string;
   kind: EntryKind;
@@ -158,19 +162,32 @@ export function FileTree() {
     if (folder) requestCreate(folder, kind);
   };
 
-  // A row that can't be renamed here says why; the desktop bridge has no rename yet, so its rows offer none
-  const renameTarget = menuTarget?.onRow && !isDesktopPath(menuTarget.path) ? menuTarget : null;
-  const renameReason = renameTarget ? renameBlocker(renameTarget.path, renameTarget.kind) : null;
+  const [deleting, setDeleting] = useState<DeleteRequest | null>(null);
 
-  // F2 on a focused row, like a file manager; a local key of the tree, so it isn't in the shortcut table
-  const renameFromKey = (event: React.KeyboardEvent) => {
-    if (event.key !== 'F2' || !rootPath) return;
+  // A row's own actions; the desktop bridge has no rename or delete yet, so its rows offer none.
+  // A row that can't be renamed here says why.
+  const rowTarget = menuTarget?.onRow && !isDesktopPath(menuTarget.path) ? menuTarget : null;
+  const renameReason = rowTarget ? renameBlocker(rowTarget.path, rowTarget.kind) : null;
+
+  // F2 renames and Delete deletes a focused row, like a file manager; local keys of the tree, so they aren't
+  // in the shortcut table. Only the plain keys: Shift+Delete skips the recycle bin elsewhere, which means nothing here.
+  const rowKey = (event: React.KeyboardEvent) => {
+    if ((event.key !== 'F2' && event.key !== 'Delete') || !rootPath) return;
+
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
 
     const target = treeTargetAt(event.target);
 
     if (!target?.onRow || isDesktopPath(target.path)) return;
 
     event.preventDefault();
+
+    if (event.key === 'Delete') {
+      setDeleting({ path: target.path, kind: target.kind });
+
+      return;
+    }
+
     const reason = renameBlocker(target.path, target.kind);
 
     if (reason) notify({ tone: 'info', title: reason });
@@ -262,6 +279,42 @@ export function FileTree() {
 
   const closeDialog = useCallback(() => setNaming(null), []);
 
+  // Deletes the entry, says what happened to its open tabs and shows its folder again; never rejects
+  const deleteFromTree = useCallback(
+    async ({ path, kind }: DeleteRequest) => {
+      const root = useFileTreeStore.getState().rootId;
+      const name = documentName(path);
+      let left: number;
+
+      try {
+        left = await deleteDocumentPath(path, kind);
+      } catch (error) {
+        notify({ tone: 'error', title: `Couldn't delete ${name}`, detail: errorMessage(error) });
+
+        return;
+      }
+
+      notify(
+        left === 0
+          ? { tone: 'success', title: `Deleted ${name}` }
+          : {
+              tone: 'info',
+              title: `Deleted ${name}`,
+              detail:
+                left === 1
+                  ? 'Its open tab keeps the text, unsaved. Save it to keep a copy.'
+                  : `${left} open tabs keep their text, unsaved. Save them to keep copies.`,
+            }
+      );
+
+      // Another folder opened meanwhile: its tree has nothing to show
+      if (useFileTreeStore.getState().rootId === root) showChanged(dirname(path), root);
+    },
+    [showChanged]
+  );
+
+  const closeDelete = useCallback(() => setDeleting(null), []);
+
   // Show browser compatibility warning
   if (!isSupported) {
     return (
@@ -332,7 +385,7 @@ export function FileTree() {
             if (event.pointerType !== 'mouse') recordMenuTarget(event);
           }}
         >
-          <div className="flex-1 overflow-auto py-2" onKeyDown={renameFromKey}>
+          <div className="flex-1 overflow-auto py-2" onKeyDown={rowKey}>
             {!rootPath && nodes.length === 0 ? (
               <m.div
                 initial={{ opacity: 0, y: 10 }}
@@ -370,20 +423,30 @@ export function FileTree() {
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => createFromMenu('file')}>New file…</ContextMenuItem>
           <ContextMenuItem onSelect={() => createFromMenu('folder')}>New folder…</ContextMenuItem>
-          {renameTarget && (
+          {rowTarget && (
             <ContextMenuItem
               disabled={!!renameReason}
               description={renameReason ?? undefined}
               hint="F2"
-              onSelect={() => setNaming({ action: 'rename', path: renameTarget.path, kind: renameTarget.kind })}
+              onSelect={() => setNaming({ action: 'rename', path: rowTarget.path, kind: rowTarget.kind })}
             >
               Rename…
+            </ContextMenuItem>
+          )}
+          {rowTarget && (
+            <ContextMenuItem hint="Del" onSelect={() => setDeleting({ path: rowTarget.path, kind: rowTarget.kind })}>
+              Delete…
             </ContextMenuItem>
           )}
         </ContextMenuContent>
       </ContextMenu>
 
       <NameDialog request={naming} onClose={closeDialog} onSubmit={submitName} />
+      {deleting && (
+        <Suspense fallback={null}>
+          <DeleteEntryDialog request={deleting} onClose={closeDelete} onConfirm={deleteFromTree} />
+        </Suspense>
+      )}
     </div>
   );
 }

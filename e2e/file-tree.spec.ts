@@ -245,3 +245,77 @@ test('a rename keeps unsaved edits and the undo history (#283) @documents', asyn
   await page.keyboard.press('ControlOrMeta+z');
   await expect(app.editingSurface()).not.toContainText('draft');
 });
+
+function deleteItem(page: Page): Locator {
+  return page.getByRole('menuitem', { name: /^Delete…/ });
+}
+
+test('Delete asks first, and an open tab of the file stays open, unsaved (#285) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.placeCursorAfter('Notes');
+  await page.keyboard.type(' draft');
+
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await deleteItem(page).click();
+  await expect(nameDialog(page)).toContainText('Delete “notes.md”?');
+  await expect(nameDialog(page)).toContainText("can't be undone");
+  // Cancel has the focus, so Enter by reflex deletes nothing
+  await expect(nameDialog(page).getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await nameDialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await expect(nameDialog(page)).toBeHidden();
+  expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
+
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await deleteItem(page).click();
+  await nameDialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(app.treeItem('notes.md')).toHaveCount(0);
+  await expect(app.readFile('notes.md')).rejects.toThrow();
+  await expect(app.tab('notes.md')).toHaveAccessibleName('notes.md (unsaved changes)');
+  await expect(app.editingSurface()).toContainText('Notes draft');
+  await expect(page.getByText('Deleted notes.md')).toBeVisible();
+
+  // A disk check or auto-save afterwards doesn't bring the file back
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(app.readFile('notes.md')).rejects.toThrow();
+
+  // The editor didn't remount: the undo history survives
+  await app.placeCursorAfter('Notes draft');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editingSurface()).not.toContainText('draft');
+});
+
+test('the Delete key deletes a folder with everything in it (#285) @documents', async ({ app, page }) => {
+  await app.treeItem('assets').focus();
+  await page.keyboard.press('Delete');
+  await expect(nameDialog(page)).toContainText('Delete the folder “assets”?');
+  await expect(nameDialog(page)).toContainText("files the file tree doesn't show");
+  await nameDialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(app.treeItem('assets')).toHaveCount(0);
+  await expect(app.readFile('assets/pic.png')).rejects.toThrow();
+});
+
+test('a deleted folder can be created again and filled (#285) @documents', async ({ app, page }) => {
+  await filesHeader(page).getByRole('button', { name: 'New folder', exact: true }).click();
+  await createNamed(page, 'drafts');
+  await expect(nameDialog(page)).toBeHidden();
+
+  await app.treeItem('drafts').click({ button: 'right' });
+  await deleteItem(page).click();
+  await nameDialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(app.treeItem('drafts')).toHaveCount(0);
+
+  await filesHeader(page).getByRole('button', { name: 'New folder', exact: true }).click();
+  await createNamed(page, 'drafts');
+  await expect(nameDialog(page)).toBeHidden();
+  await app.treeItem('drafts').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New file…' }).click();
+  await createNamed(page, 'x');
+
+  await expect(app.tab('x.md')).toHaveAttribute('aria-selected', 'true');
+  expect(await app.readFile('drafts/x.md')).toBe('');
+});
