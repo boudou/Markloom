@@ -130,3 +130,118 @@ test("a right-click on an empty folder's note creates inside that folder (#282) 
   await expect(app.tab('x.md')).toHaveAttribute('aria-selected', 'true');
   expect(await app.readFile('drafts/x.md')).toBe('');
 });
+
+/** Fills the name dialog and presses Rename */
+async function renameTo(page: Page, name: string): Promise<void> {
+  await nameDialog(page).getByRole('textbox', { name: 'Name' }).fill(name);
+  await nameDialog(page).getByRole('button', { name: 'Rename', exact: true }).click();
+}
+
+function renameItem(page: Page): Locator {
+  return page.getByRole('menuitem', { name: /^Rename…/ });
+}
+
+test('Rename from the context menu moves the open tab, and saving writes the new file (#283) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await renameItem(page).click();
+  await expect(nameDialog(page)).toContainText('Rename file');
+  await expect(nameDialog(page).getByRole('textbox', { name: 'Name' })).toHaveValue('notes.md');
+  await renameTo(page, 'renamed');
+
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(app.tab('renamed.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(app.tab('notes.md')).toHaveCount(0);
+  await expect(app.treeItem('renamed.md')).toBeVisible();
+  await expect(app.treeItem('notes.md')).toHaveCount(0);
+  expect(await app.readFile('renamed.md')).toBe(seedText('notes.md'));
+  await expect(app.readFile('notes.md')).rejects.toThrow();
+
+  await app.placeCursorAfter('Notes');
+  await page.keyboard.type('Hello');
+  await app.save();
+  expect(await app.readFile('renamed.md')).toContain('Hello');
+  await expect(app.readFile('notes.md')).rejects.toThrow();
+});
+
+test('F2 on a row renames it, and a taken name is refused without overwriting (#283) @documents', async ({ app, page }) => {
+  await app.treeItem('notes.md').focus();
+  await page.keyboard.press('F2');
+  await expect(nameDialog(page)).toContainText('Rename file');
+  // The name is selected without its extension
+  await page.keyboard.type('fixture');
+  await expect(nameDialog(page).getByRole('textbox', { name: 'Name' })).toHaveValue('fixture.md');
+  await nameDialog(page).getByRole('button', { name: 'Rename', exact: true }).click();
+
+  await expect(nameDialog(page).getByRole('alert')).toHaveText('fixture.md already exists in e2e-folder');
+  expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
+  expect(await app.readFile('fixture.md')).toBe(seedText('fixture.md'));
+});
+
+test('a case-only rename and a kept extension (#283) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await renameItem(page).click();
+  await renameTo(page, 'Notes.md');
+
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(app.tab('Notes.md')).toHaveAttribute('aria-selected', 'true');
+  expect(await app.readFile('Notes.md')).toBe(seedText('notes.md'));
+
+  await app.treeItem('flow.mmd').click({ button: 'right' });
+  await renameItem(page).click();
+  await nameDialog(page).getByRole('textbox', { name: 'Name' }).fill('chart');
+  await expect(nameDialog(page)).toContainText('Renames to chart.mmd');
+  await nameDialog(page).getByRole('button', { name: 'Rename', exact: true }).click();
+
+  await expect(app.treeItem('chart.mmd')).toBeVisible();
+  expect(await app.readFile('chart.mmd')).toBe(seedText('flow.mmd'));
+});
+
+test("a renamed document's relative images still show (#283) @documents", async ({ app, page }) => {
+  await app.openFile('fixture.md');
+  await app.treeItem('fixture.md').click({ button: 'right' });
+  await renameItem(page).click();
+  await renameTo(page, 'parity');
+
+  await expect(app.tab('parity.md')).toHaveAttribute('aria-selected', 'true');
+  const image = app.rendered().getByRole('img', { name: 'Relative image', exact: true });
+
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+});
+
+test('a folder row offers Rename disabled, with the reason (#283) @documents', async ({ app, page }) => {
+  await app.treeItem('assets').click({ button: 'right' });
+
+  await expect(renameItem(page)).toBeDisabled();
+  await expect(renameItem(page)).toContainText("Folders can't be renamed in a folder opened this way");
+});
+
+test("without FileSystemFileHandle.move, a file's Rename is disabled with the reason (#283) @documents", async ({ app, page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(FileSystemFileHandle.prototype, 'move');
+  });
+  await page.reload();
+  await app.openFolder();
+
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await expect(renameItem(page)).toBeDisabled();
+  await expect(renameItem(page)).toContainText("This browser can't rename files");
+});
+
+test('a rename keeps unsaved edits and the undo history (#283) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.placeCursorAfter('Notes');
+  await page.keyboard.type(' draft');
+  await app.treeItem('notes.md').click({ button: 'right' });
+  await renameItem(page).click();
+  await renameTo(page, 'kept');
+
+  await expect(app.tab('kept.md')).toHaveAccessibleName('kept.md (unsaved changes)');
+  await expect(app.editingSurface()).toContainText('Notes draft');
+  expect(await app.readFile('kept.md')).toBe(seedText('notes.md'));
+
+  await app.placeCursorAfter('Notes draft');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editingSurface()).not.toContainText('draft');
+});

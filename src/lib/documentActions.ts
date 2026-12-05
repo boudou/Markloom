@@ -12,7 +12,9 @@ import {
   readFile,
   writeFile,
   documentName,
+  renameEntry,
   type DetachedDocuments,
+  type EntryKind,
 } from '@/features/file-tree/api/fileSystem';
 import { forgetHandle } from '@/features/file-tree/api/handleStore';
 import { diskAllowsSave, whileSaving } from '@/lib/diskChanges';
@@ -129,6 +131,49 @@ export function showFolder(name: string, detached: DetachedDocuments = new Map()
   const app = useAppStore.getState();
   app.setRootPath(name);
   app.showSidebarView('files');
+}
+
+function isAtOrUnder(path: string, entry: string): boolean {
+  return path === entry || path.startsWith(`${entry}/`);
+}
+
+/** Runs `run` while every tab in `tabIds` holds its in-place saves (see whileSaving) */
+function whileSavingAll<T>(tabIds: readonly string[], run: () => Promise<T>): Promise<T> {
+  const [first, ...rest] = tabIds;
+
+  return first === undefined ? run() : whileSaving(first, () => whileSavingAll(rest, run));
+}
+
+/**
+ * Renames a file or folder of the open folder, and moves the tabs open on it (or under it) to the new path,
+ * keeping their text, unsaved edits and undo history. Never overwrites: 'exists' when the name is taken.
+ * Throws when a tab that isn't moving already holds the new path, or when the rename fails.
+ */
+export async function renameDocumentPath(from: string, to: string, kind: EntryKind): Promise<'renamed' | 'exists'> {
+  // Held-back rich-text edits reach the store first: a new extension can switch the tab's editor
+  flushEditorEdits();
+  const { tabs } = useTabsStore.getState();
+  const moving = tabs.flatMap((t) => (t.path && isAtOrUnder(t.path, from) ? [t.id] : []));
+
+  // One tab per path: a tab can still point at a file deleted outside the app
+  if (tabs.some((t) => t.path && !moving.includes(t.id) && isAtOrUnder(t.path, to))) {
+    throw new Error(`${documentName(to)} is open in another tab`);
+  }
+
+  // No save lands on the old name mid-rename, and disk checks skip these tabs meanwhile
+  return whileSavingAll(moving, async () => {
+    const result = await renameEntry(from, to, kind);
+
+    if (result === 'exists') return result;
+
+    const store = useTabsStore.getState();
+
+    for (const tab of store.tabs) {
+      if (tab.path && isAtOrUnder(tab.path, from)) store.setTabPath(tab.id, `${to}${tab.path.slice(from.length)}`);
+    }
+
+    return result;
+  });
 }
 
 /**

@@ -694,11 +694,14 @@ export function entryNameProblem(name: string, kind: EntryKind): string | null {
   return null;
 }
 
-/** The file name a new document gets: `.md` is added unless the name already ends in a document extension the tree shows */
-export function documentFileName(name: string): string {
+/**
+ * The file name a document gets: `.<extension>` (`.md` for a new file, the old one for a rename) is added
+ * unless the name already ends in a document extension the tree shows
+ */
+export function documentFileName(name: string, extension = 'md'): string {
   const trimmed = name.trim();
 
-  return isMarkdownFile(trimmed) || isMermaidFile(trimmed) ? trimmed : `${trimmed}.md`;
+  return isMarkdownFile(trimmed) || isMermaidFile(trimmed) ? trimmed : `${trimmed}.${extension}`;
 }
 
 /** Creates an empty file or a folder at `path` inside an existing folder. Never overwrites: 'exists' when the name is taken. */
@@ -720,6 +723,64 @@ export async function createEntry(path: string, kind: EntryKind): Promise<'creat
 
     return 'created';
   });
+}
+
+// ---------------------------------------------------------------------------
+// Renaming from the file tree
+
+const NO_FILE_MOVE = "This browser can't rename files";
+
+function canMoveFiles(): boolean {
+  return typeof FileSystemFileHandle !== 'undefined' && 'move' in FileSystemFileHandle.prototype;
+}
+
+/** Why the entry at `path` can't be renamed here, or null when it can */
+export function renameBlocker(path: string, kind: EntryKind): string | null {
+  // The desktop bridge has no rename yet, and a file opened on its own has no folder to rename in
+  if (isDesktopPath(path) || path.startsWith(STANDALONE_PREFIX)) return "Renaming isn't available for this file";
+
+  // Chromium moves files only: a FileSystemDirectoryHandle has no move()
+  if (kind === 'folder') return "Folders can't be renamed in a folder opened this way";
+
+  return canMoveFiles() ? null : NO_FILE_MOVE;
+}
+
+/**
+ * Renames a file of the open folder within its folder. Never overwrites: 'exists' when another entry has the
+ * new name, ignoring case as Windows does (a case-only rename of the file itself is allowed).
+ */
+export async function renameEntry(from: string, to: string, kind: EntryKind): Promise<'renamed' | 'exists'> {
+  const blocker = renameBlocker(from, kind);
+
+  if (blocker) throw new Error(blocker);
+
+  const source = folderPartsOf(from);
+  const target = folderPartsOf(to);
+
+  if (source.dirParts.join('/') !== target.dirParts.join('/')) throw new Error('Rename stays in the same folder');
+
+  const taken = target.name.toLowerCase();
+
+  try {
+    return await inFolder(source.dirParts, { create: false }, async (dir) => {
+      for await (const entry of dir.values()) {
+        if (entry.name !== source.name && entry.name.toLowerCase() === taken) return 'exists';
+      }
+
+      const handle = await dir.getFileHandle(source.name);
+
+      if (!handle.move) throw new Error(NO_FILE_MOVE);
+
+      // move() overwrites: a file another program creates between the check above and this call is replaced
+      await handle.move(target.name);
+
+      return 'renamed';
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') throw new Error(`File not found: ${from}`);
+
+    throw error;
+  }
 }
 
 // A file of that name opens; a folder of that name rejects with a TypeMismatchError

@@ -16,6 +16,8 @@ interface FileSystemFileHandle extends FileSystemHandle {
   kind: 'file';
   getFile(): Promise<File>;
   createWritable(options?: FileSystemCreateWritableOptions): Promise<FileSystemWritableFileStream>;
+  // Renames within the same folder; absent in older browsers. Overwrites an existing entry of that name.
+  move?(newName: string): Promise<void>;
 }
 
 interface FileSystemCreateWritableOptions {
