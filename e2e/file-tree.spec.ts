@@ -1,5 +1,5 @@
-// File tree actions (#15): New file and New folder from the Files header and a row's context menu,
-// on the test folder in the origin-private file system. The desktop half is in desktop-folder.spec.ts.
+// File tree actions (#15): New file and New folder from the Files header and a row's context menu, Rename,
+// Delete and drag to move, on the test folder in the origin-private file system. The desktop half is in desktop-folder.spec.ts.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectNoPreviewInRichText, seedText } from './fixtures';
 
@@ -318,4 +318,98 @@ test('a deleted folder can be created again and filled (#285) @documents', async
 
   await expect(app.tab('x.md')).toHaveAttribute('aria-selected', 'true');
   expect(await app.readFile('drafts/x.md')).toBe('');
+});
+
+test('dragging an open file onto a folder moves it, its tab follows, and saving writes the new file (#284) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.treeItem('notes.md').dragTo(app.treeItem('assets'));
+
+  await expect(page.getByText('Moved notes.md to assets')).toBeVisible();
+  await expect(app.tab('notes.md')).toHaveAttribute('aria-selected', 'true');
+  // Inside assets: indented below it
+  await expect(app.treeItem('assets').locator('xpath=following-sibling::*').getByRole('button', { name: 'notes.md' })).toBeVisible();
+  expect(await app.readFile('assets/notes.md')).toBe(seedText('notes.md'));
+  await expect(app.readFile('notes.md')).rejects.toThrow();
+
+  await app.placeCursorAfter('Notes');
+  await page.keyboard.type('Hello');
+  await app.save();
+  expect(await app.readFile('assets/notes.md')).toContain('Hello');
+
+  // A file row stands for its folder: dropped on a top-level file, it moves back to the top level
+  await app.treeItem('notes.md').dragTo(app.treeItem('fixture.md'));
+  await expect(page.getByText('Moved notes.md to e2e-folder')).toBeVisible();
+  await expect.poll(() => app.readFile('notes.md')).toContain('Hello');
+  await expect(app.readFile('assets/notes.md')).rejects.toThrow();
+});
+
+test('a move keeps unsaved edits and the undo history (#284) @documents', async ({ app, page }) => {
+  await app.openFile('notes.md');
+  await app.placeCursorAfter('Notes');
+  await page.keyboard.type(' draft');
+  await app.treeItem('notes.md').dragTo(app.treeItem('assets'));
+
+  await expect(page.getByText('Moved notes.md to assets')).toBeVisible();
+  await expect(app.tab('notes.md')).toHaveAccessibleName('notes.md (unsaved changes)');
+  await expect(app.editingSurface()).toContainText('Notes draft');
+  expect(await app.readFile('assets/notes.md')).toBe(seedText('notes.md'));
+
+  await app.placeCursorAfter('Notes draft');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(app.editingSurface()).not.toContainText('draft');
+});
+
+test('a move onto a taken name, ignoring case, is refused without overwriting (#284) @documents', async ({ app, page }) => {
+  await app.treeItem('assets').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New file…' }).click();
+  await createNamed(page, 'Notes.md');
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(app.treeItem('Notes.md')).toBeVisible();
+
+  await app.treeItem('notes.md').dragTo(app.treeItem('assets'));
+
+  await expect(page.getByText('notes.md already exists in assets')).toBeVisible();
+  expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
+  expect(await app.readFile('assets/Notes.md')).toBe('');
+});
+
+test("a drag highlights the folder it would move into, and the file's own folder is refused (#284) @documents", async ({ app, page }) => {
+  const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+
+  // The first move starts the drag; the next ones are its dragover events
+  await app.treeItem('notes.md').hover();
+  await page.mouse.down();
+  await app.treeItem('assets').hover();
+  await app.treeItem('assets').hover({ position: { x: 20, y: 5 } });
+  await expect(app.treeItem('assets')).toHaveAttribute('data-drop-target', '');
+
+  await app.treeItem('fixture.md').hover();
+  await app.treeItem('fixture.md').hover({ position: { x: 20, y: 5 } });
+  await expect(sidebar.locator('[data-drop-target]')).toHaveCount(0);
+  await page.mouse.up();
+
+  expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
+  await expect(page.getByText(/^Moved /)).toHaveCount(0);
+});
+
+test('folder rows, and file rows without FileSystemFileHandle.move, are not draggable (#284) @documents', async ({ app, page }) => {
+  await expect(app.treeItem('assets')).toHaveAttribute('draggable', 'false');
+  await expect(app.treeItem('notes.md')).toHaveAttribute('draggable', 'true');
+
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(FileSystemFileHandle.prototype, 'move');
+  });
+  await page.reload();
+  await app.openFolder();
+
+  await expect(app.treeItem('notes.md')).toHaveAttribute('draggable', 'false');
+});
+
+test('a row dropped on the editor inserts nothing and moves nothing (#284) @documents', async ({ app }) => {
+  await app.openFile('fixture.md');
+  await app.treeItem('notes.md').dragTo(app.editingSurface());
+
+  await expect(app.tab('fixture.md')).toHaveAccessibleName('fixture.md');
+  await expect(app.editingSurface()).not.toContainText('notes.md');
+  expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
 });

@@ -798,7 +798,7 @@ function canMoveFiles(): boolean {
   return typeof FileSystemFileHandle !== 'undefined' && 'move' in FileSystemFileHandle.prototype;
 }
 
-/** Why the entry at `path` can't be renamed here, or null when it can */
+/** Why the entry at `path` can't be renamed or moved here, or null when it can */
 export function renameBlocker(path: string, kind: EntryKind): string | null {
   // The desktop bridge has no rename yet, and a file opened on its own has no folder to rename in
   if (isDesktopPath(path) || path.startsWith(STANDALONE_PREFIX)) return "Renaming isn't available for this file";
@@ -810,8 +810,8 @@ export function renameBlocker(path: string, kind: EntryKind): string | null {
 }
 
 /**
- * Renames a file of the open folder within its folder. Never overwrites: 'exists' when another entry has the
- * new name, ignoring case as Windows does (a case-only rename of the file itself is allowed).
+ * Renames a file of the open folder, or moves it into another folder of it. Never overwrites: 'exists' when
+ * another entry has the new name, ignoring case as Windows does (a case-only rename of the file itself is allowed).
  */
 export async function renameEntry(from: string, to: string, kind: EntryKind): Promise<'renamed' | 'exists'> {
   const blocker = renameBlocker(from, kind);
@@ -820,12 +820,29 @@ export async function renameEntry(from: string, to: string, kind: EntryKind): Pr
 
   const source = folderPartsOf(from);
   const target = folderPartsOf(to);
-
-  if (source.dirParts.join('/') !== target.dirParts.join('/')) throw new Error('Rename stays in the same folder');
-
   const taken = target.name.toLowerCase();
 
   try {
+    if (source.dirParts.join('/') !== target.dirParts.join('/')) {
+      return await inFolder(source.dirParts, { create: false }, async (sourceDir) => {
+        const handle = await sourceDir.getFileHandle(source.name);
+
+        return inFolder(target.dirParts, { create: false }, async (targetDir) => {
+          // No entry of the target folder is the source, so any match is taken
+          for await (const entry of targetDir.values()) {
+            if (entry.name.toLowerCase() === taken) return 'exists';
+          }
+
+          if (!handle.move) throw new Error(NO_FILE_MOVE);
+
+          // move() overwrites: a file another program creates between the check above and this call is replaced
+          await handle.move(targetDir, target.name);
+
+          return 'renamed';
+        });
+      });
+    }
+
     return await inFolder(source.dirParts, { create: false }, async (dir) => {
       for await (const entry of dir.values()) {
         if (entry.name !== source.name && entry.name.toLowerCase() === taken) return 'exists';

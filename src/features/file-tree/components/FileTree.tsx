@@ -31,7 +31,7 @@ import { dirname } from '@/lib/documentPath';
 import { notify } from '@/stores/uiStore';
 import { TreeNode } from './TreeNode';
 import type { DeleteRequest } from './DeleteEntryDialog';
-import { errorMessage } from '@/lib/utils';
+import { cn, errorMessage } from '@/lib/utils';
 
 // Each read of the open folder takes the next number; only the latest may change the tree or report an error.
 // Kept outside the component so a read from before the sidebar remounted the tree is still superseded.
@@ -39,6 +39,9 @@ let latestLoad = 0;
 
 // The confirmation loads when the first delete is asked for
 const DeleteEntryDialog = lazy(() => import('./DeleteEntryDialog').then((m) => ({ default: m.DeleteEntryDialog })));
+
+// The drag data type of a tree row: no text/plain, so an editor the row is dropped on inserts nothing
+const TREE_PATH_TYPE = 'application/x-markloom-path';
 
 // Module-level, so the memo'd TreeNodes get the same callback on every render
 function openFromTree(path: string): void {
@@ -98,11 +101,14 @@ export function FileTree() {
   const rootId = useFileTreeStore((s) => s.rootId);
   const nodesRoot = useFileTreeStore((s) => s.nodesRoot);
   const isLoading = useFileTreeStore((s) => s.isLoading);
+  const dropTarget = useFileTreeStore((s) => s.dropTarget);
   const setNodes = useFileTreeStore((s) => s.setNodes);
   const setLoading = useFileTreeStore((s) => s.setLoading);
   const rootPath = useAppStore((s) => s.rootPath);
 
   const isSupported = isFileSystemSupported();
+  // The open folder's path is its bare name and every other path has a slash, so the two never collide
+  const isRootDropTarget = !!rootPath && dropTarget === rootPath;
 
   const loadDirectory = useCallback(
     async (path: string, root: number) => {
@@ -315,6 +321,113 @@ export function FileTree() {
 
   const closeDelete = useCallback(() => setDeleting(null), []);
 
+  // Moves a dragged file into `folder`, moves its open tabs and shows both folders again; never rejects
+  const moveInTree = useCallback(
+    async (from: string, folder: string) => {
+      const root = useFileTreeStore.getState().rootId;
+      const name = documentName(from);
+      const to = `${folder}/${name}`;
+      let result: 'renamed' | 'exists';
+
+      try {
+        result = await renameDocumentPath(from, to, 'file');
+      } catch (error) {
+        notify({ tone: 'error', title: `Couldn't move ${name}`, detail: errorMessage(error) });
+
+        return;
+      }
+
+      if (result === 'exists') {
+        notify({ tone: 'error', title: `Couldn't move ${name}`, detail: `${name} already exists in ${documentName(folder)}` });
+
+        return;
+      }
+
+      notify({ tone: 'success', title: `Moved ${name} to ${documentName(folder)}` });
+
+      // Another folder opened meanwhile: its tree has nothing to show
+      if (useFileTreeStore.getState().rootId !== root) return;
+
+      showChanged(dirname(from), root);
+      showChanged(folder, root);
+      useFileTreeStore.getState().setSelected(to);
+    },
+    [showChanged]
+  );
+
+  // The file row being dragged. Drag data can't be read during dragover, and a drag from the OS or another
+  // window must not be accepted, so the tree keeps its own.
+  const dragged = useRef<string | null>(null);
+
+  // Highlights the folder a drop would move into; dragover fires every few milliseconds, so only changes are stored
+  const showDropTarget = (folder: string | null) => {
+    const store = useFileTreeStore.getState();
+
+    if (store.dropTarget !== folder) store.setDropTarget(folder);
+  };
+
+  const startDrag = (event: React.DragEvent) => {
+    const target = treeTargetAt(event.target);
+
+    if (!target?.onRow || target.kind !== 'file' || renameBlocker(target.path, 'file') !== null) {
+      event.preventDefault();
+
+      return;
+    }
+
+    dragged.current = target.path;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(TREE_PATH_TYPE, target.path);
+  };
+
+  const endDrag = () => {
+    dragged.current = null;
+    showDropTarget(null);
+  };
+
+  // A row gives its folder (a file row the folder it is in), the empty space below the rows the top level.
+  // The file's own folder is refused: the event isn't prevented, so the cursor shows no-drop. Serves dragenter
+  // too, which picks the drop target, and dragover, which keeps it.
+  const dragOver = (event: React.DragEvent) => {
+    const from = dragged.current;
+
+    if (!from || !rootPath) return;
+
+    const target = treeTargetAt(event.target);
+    const folder = target ? createFolderOf(target) : rootPath;
+
+    if (folder === dirname(from)) {
+      showDropTarget(null);
+
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    showDropTarget(folder);
+  };
+
+  // Moving between rows fires dragleave too: only leaving the tree clears the highlight
+  const dragLeave = (event: React.DragEvent) => {
+    if (!dragged.current) return;
+
+    const into = event.relatedTarget;
+
+    if (!(into instanceof Node && event.currentTarget.contains(into))) showDropTarget(null);
+  };
+
+  const drop = (event: React.DragEvent) => {
+    const from = dragged.current;
+    const folder = useFileTreeStore.getState().dropTarget;
+
+    endDrag();
+
+    if (!from || !folder) return;
+
+    event.preventDefault();
+    void moveInTree(from, folder);
+  };
+
   // Show browser compatibility warning
   if (!isSupported) {
     return (
@@ -385,7 +498,17 @@ export function FileTree() {
             if (event.pointerType !== 'mouse') recordMenuTarget(event);
           }}
         >
-          <div className="flex-1 overflow-auto py-2" onKeyDown={rowKey}>
+          <div
+            className={cn('flex-1 overflow-auto py-2', isRootDropTarget && 'ring-1 ring-inset ring-accent-primary/60')}
+            data-drop-target={isRootDropTarget ? '' : undefined}
+            onKeyDown={rowKey}
+            onDragStart={startDrag}
+            onDragEnd={endDrag}
+            onDragEnter={dragOver}
+            onDragOver={dragOver}
+            onDragLeave={dragLeave}
+            onDrop={drop}
+          >
             {!rootPath && nodes.length === 0 ? (
               <m.div
                 initial={{ opacity: 0, y: 10 }}

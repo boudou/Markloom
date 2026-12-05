@@ -4,7 +4,7 @@ import { m, AnimatePresence } from 'framer-motion';
 import { cn, errorMessage, isMarkdownFile, isMermaidFile } from '@/lib/utils';
 import { FileIcon } from './FileIcon';
 import { useFileTreeStore } from '../stores/fileTreeStore';
-import { readDirectory } from '../api/fileSystem';
+import { readDirectory, renameBlocker } from '../api/fileSystem';
 import type { FileNode } from '../types';
 
 interface TreeNodeProps {
@@ -17,6 +17,7 @@ interface TreeNodeProps {
 export const TreeNode = memo(function TreeNode({ node, depth, onFileSelect }: TreeNodeProps) {
   const isExpanded = useFileTreeStore((s) => s.expandedPaths.has(node.path));
   const isSelected = useFileTreeStore((s) => s.selectedPath === node.path);
+  const isDropTarget = useFileTreeStore((s) => s.dropTarget === node.path);
   const toggleExpanded = useFileTreeStore((s) => s.toggleExpanded);
   const setSelected = useFileTreeStore((s) => s.setSelected);
   const updateNode = useFileTreeStore((s) => s.updateNode);
@@ -76,12 +77,16 @@ export const TreeNode = memo(function TreeNode({ node, depth, onFileSelect }: Tr
       <button
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
+        // A file that can be moved here drags onto a folder; FileTree handles the drag
+        draggable={!node.isDirectory && renameBlocker(node.path, 'file') === null}
+        data-drop-target={isDropTarget ? '' : undefined}
         className={cn(
           'w-full flex items-center gap-1.5 py-1 px-2 text-left text-sm',
           'rounded-md transition-colors duration-150',
           'hover:bg-wash/70',
           isSelected && 'bg-accent-primary/20 text-text-primary',
-          !isSelected && 'text-text-secondary'
+          !isSelected && 'text-text-secondary',
+          isDropTarget && 'bg-accent-primary/10 ring-1 ring-inset ring-accent-primary'
         )}
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
       >

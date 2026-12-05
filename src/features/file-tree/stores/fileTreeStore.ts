@@ -14,6 +14,8 @@ interface FileTreeState {
   expandedPaths: Set<string>;
   selectedPath: string | null;
   isLoading: boolean;
+  /** The folder a dragged file would drop into: a folder's path, or the root path for the top level */
+  dropTarget: string | null;
 
   // Actions
   setNodes: (nodes: FileNode[], root: number | null) => void;
@@ -22,6 +24,7 @@ interface FileTreeState {
   toggleExpanded: (path: string) => void;
   setSelected: (path: string | null) => void;
   setLoading: (loading: boolean) => void;
+  setDropTarget: (path: string | null) => void;
   updateNode: (path: string, updates: Partial<FileNode>) => void;
   /** Drops a folder's loaded entries and expands it, so its TreeNode reads it again */
   reloadFolder: (path: string) => void;
@@ -48,6 +51,7 @@ export const useFileTreeStore = create<FileTreeState>()(
     expandedPaths: new Set<string>(),
     selectedPath: null,
     isLoading: false,
+    dropTarget: null,
 
     setNodes: (nodes, root) =>
       set((state) => {
@@ -63,6 +67,7 @@ export const useFileTreeStore = create<FileTreeState>()(
         state.nodesRoot = null;
         state.expandedPaths = new Set<string>();
         state.selectedPath = null;
+        state.dropTarget = null;
       }),
 
     toggleExpanded: (path) =>
@@ -82,6 +87,11 @@ export const useFileTreeStore = create<FileTreeState>()(
     setLoading: (loading) =>
       set((state) => {
         state.isLoading = loading;
+      }),
+
+    setDropTarget: (path) =>
+      set((state) => {
+        state.dropTarget = path;
       }),
 
     updateNode: (path, updates) =>
