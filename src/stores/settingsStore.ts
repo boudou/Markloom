@@ -123,6 +123,9 @@ interface SettingsState {
   /** Typing " or ' writes curly quotes into the document text (unlike smartTypography, which only renders them) */
   curlyQuotes: boolean;
 
+  /** Typing : and a name offers matching emoji (Markdown editor; rich text in a later slice of #286) */
+  emojiShortcodes: boolean;
+
   /** Usage statistics on the web version (#210): 'unset' until the visitor answers the consent bar */
   analyticsConsent: AnalyticsConsent;
 
@@ -147,6 +150,7 @@ interface SettingsState {
   setSmartTypography: (on: boolean) => void;
   setAutoPairs: (on: boolean) => void;
   setCurlyQuotes: (on: boolean) => void;
+  setEmojiShortcodes: (on: boolean) => void;
   setAnalyticsConsent: (consent: AnalyticsConsent) => void;
   setAppearance: (appearance: Appearance) => void;
 
@@ -163,7 +167,7 @@ interface SettingsState {
 
 type PersistedSettings = Pick<
   SettingsState,
-  'editor' | 'autoSave' | 'autoSaveInterval' | 'syncScroll' | 'splitRatio' | 'pageWidth' | 'lastSession' | 'recentFiles' | 'recentFolders' | 'wordGoals' | 'historyLimit' | 'lastSeenVersion' | 'lastUpdateCheckAt' | 'exportPageSize' | 'exportOrientation' | 'smartTypography' | 'autoPairs' | 'curlyQuotes' | 'analyticsConsent' | 'appearance'
+  'editor' | 'autoSave' | 'autoSaveInterval' | 'syncScroll' | 'splitRatio' | 'pageWidth' | 'lastSession' | 'recentFiles' | 'recentFolders' | 'wordGoals' | 'historyLimit' | 'lastSeenVersion' | 'lastUpdateCheckAt' | 'exportPageSize' | 'exportOrientation' | 'smartTypography' | 'autoPairs' | 'curlyQuotes' | 'emojiShortcodes' | 'analyticsConsent' | 'appearance'
 >;
 
 type KeptTopLevelSettings = Partial<Omit<PersistedSettings, 'editor'>>;
@@ -203,6 +207,7 @@ const KEPT_TOP_LEVEL_KEYS = [
   'smartTypography',
   'autoPairs',
   'curlyQuotes',
+  'emojiShortcodes',
   'analyticsConsent',
   'appearance',
 ] as const;
@@ -259,6 +264,7 @@ export const useSettingsStore = create<SettingsState>()(
       smartTypography: true,
       autoPairs: true,
       curlyQuotes: false,
+      emojiShortcodes: true,
       analyticsConsent: 'unset',
       // public/appearance.js and electron/main.cjs (DEFAULT_APPEARANCE) assume the same default; change all three together
       appearance: 'system',
@@ -368,6 +374,11 @@ export const useSettingsStore = create<SettingsState>()(
           state.curlyQuotes = on;
         }),
 
+      setEmojiShortcodes: (on) =>
+        set((state) => {
+          state.emojiShortcodes = on;
+        }),
+
       setAnalyticsConsent: (consent) =>
         set((state) => {
           state.analyticsConsent = consent;
@@ -445,6 +456,7 @@ export const useSettingsStore = create<SettingsState>()(
         smartTypography: state.smartTypography,
         autoPairs: state.autoPairs,
         curlyQuotes: state.curlyQuotes,
+        emojiShortcodes: state.emojiShortcodes,
         analyticsConsent: state.analyticsConsent,
         appearance: state.appearance,
       }),
@@ -499,6 +511,9 @@ export const selectAutoPairs = (s: SettingsState): boolean => s.autoPairs !== fa
 
 // Off unless explicitly true
 export const selectCurlyQuotes = (s: SettingsState): boolean => s.curlyQuotes === true;
+
+// On unless explicitly false
+export const selectEmojiShortcodes = (s: SettingsState): boolean => s.emojiShortcodes !== false;
 
 // A hand-edited value counts as no answer, so the consent bar asks again
 export const selectAnalyticsConsent = (s: SettingsState): AnalyticsConsent =>

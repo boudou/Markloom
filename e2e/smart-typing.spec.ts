@@ -1,7 +1,8 @@
 // Smart typing (#12): brackets close as you type and, when switched on, quotes turn curly in the
-// document text, the same in both editors. Smart typography (render only) is in typography.spec.ts.
+// document text, the same in both editors; `:` and a name offer emoji (#286, Markdown mode so far).
+// Smart typography (render only) is in typography.spec.ts.
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, expectNoPreviewInRichText, type MarkloomApp } from './fixtures';
+import { test, expect, expectNoPreviewInRichText, knownGap, type MarkloomApp } from './fixtures';
 
 const LAST_LINE = 'The last paragraph of notes.';
 
@@ -26,6 +27,8 @@ async function newLine(app: MarkloomApp): Promise<void> {
   await app.placeCursorAfter(LAST_LINE);
   await app.page.keyboard.press('Enter');
 }
+
+const emojiList = (page: Page): Locator => page.getByRole('listbox', { name: 'Emoji' });
 
 /** Saves and returns the lines of notes.md as written */
 async function savedLines(app: MarkloomApp): Promise<string[]> {
@@ -156,13 +159,90 @@ test('curly quotes skip inline code, math and link destinations @editing @rich-t
   expect(await savedLines(app)).toContain(`\`it's\` $f'$ [a](b "t")`);
 });
 
-test('both settings are remembered after a reload @settings', async ({ page }) => {
+test('typing :smile then Enter or :tada then Tab inserts the emoji @editing @rich-text', async ({ app, page }) => {
+  knownGap(app, 'wysiwyg', 286, 'rich text has no emoji picker yet (slice B)');
+  await newLine(app);
+  await page.keyboard.type(' :smile');
+  await expect(page.getByRole('option', { name: ':smile:' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' :tada');
+  await expect(page.getByRole('option', { name: ':tada:' })).toBeVisible();
+  await page.keyboard.press('Tab');
+
+  expect(await savedLines(app)).toContain(' 😄 🎉');
+});
+
+test('ArrowDown picks the next emoji, and Escape closes the list keeping the text @editing', async ({ app, page }) => {
+  test.skip(app.editorMode === 'wysiwyg', 'slice B of #286');
+  await newLine(app);
+  await page.keyboard.type(' :smile');
+  await expect(emojiList(page).getByRole('option').first()).toHaveAccessibleName(':smile:');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' :smile');
+  await expect(emojiList(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(emojiList(page)).toBeHidden();
+
+  // :smiley: is the first name after :smile: that starts with it
+  expect(await savedLines(app)).toContain(' 😃 :smile');
+});
+
+test('no emoji list in code, front matter or math @editing', async ({ app, page }) => {
+  test.skip(app.editorMode === 'wysiwyg', 'slice B of #286');
+  // Shows the list where it should (and loads it), so the hidden checks below aren't vacuous
+  await newLine(app);
+  await page.keyboard.type(' :sm');
+  await expect(emojiList(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Longer than CodeMirror's 100 ms wait before it asks for completions after typing
+  const settle = () => page.waitForTimeout(300);
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('`a :sm');
+  await settle();
+  await expect(emojiList(page)).toBeHidden();
+
+  await app.openFile('front-matter.md');
+  await app.placeCursorAfter('title: Front matter fixture');
+  await page.keyboard.type(' :sm');
+  await settle();
+  await expect(emojiList(page)).toBeHidden();
+
+  await app.openFile('math.md');
+  await app.placeCursorAfter(String.raw`\int_0^1 x\,dx`);
+  await page.keyboard.type(' :sm');
+  await settle();
+  await expect(emojiList(page)).toBeHidden();
+});
+
+test('with Emoji shortcodes off, no list appears @editing @settings', async ({ app, page }) => {
+  test.skip(app.editorMode === 'wysiwyg', 'slice B of #286');
+  await setOption(page, 'Emoji shortcodes', false);
+  await newLine(app);
+  await page.keyboard.type(' :smile');
+  // Longer than CodeMirror's 100 ms wait before it asks for completions after typing
+  await page.waitForTimeout(300);
+  await expect(emojiList(page)).toBeHidden();
+  await page.keyboard.press('Enter');
+
+  const lines = await savedLines(app);
+
+  // Enter started a new line (indented like this one) rather than picking an emoji
+  expect(lines).toContain(' :smile');
+  expect(lines[lines.indexOf(' :smile') + 1].trim()).toBe('');
+});
+
+test('the typing settings are remembered after a reload @settings', async ({ page }) => {
   await setOption(page, 'Close brackets as you type', false);
   await setOption(page, 'Curly quotes as you type', true);
+  await setOption(page, 'Emoji shortcodes', false);
   await page.reload();
 
   const dialog = await openSettings(page);
 
   await expect(dialog.getByRole('checkbox', { name: 'Close brackets as you type' })).not.toBeChecked();
   await expect(dialog.getByRole('checkbox', { name: 'Curly quotes as you type' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: 'Emoji shortcodes' })).not.toBeChecked();
 });
