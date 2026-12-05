@@ -9,9 +9,14 @@ const STORE = 'handles';
 
 const MAX_FILE_HANDLES = 50;
 
+const MAX_FOLDER_HANDLES = 50;
+
 export const ROOT_KEY = 'root';
 
-/** Recent folders keep their handles under `folder:<id>`; their list in settings has its own cap */
+/**
+ * Opened folders keep their handles under `folder:<id>`. The key is the folder's identity (word goals of its
+ * documents are stored under it), so a handle outlives the Recent folders list, up to MAX_FOLDER_HANDLES.
+ */
 export const FOLDER_KEY_PREFIX = 'folder:';
 
 type StorableHandle = FileSystemFileHandle | FileSystemDirectoryHandle;
@@ -39,17 +44,32 @@ export async function rememberHandle(key: string, handle: StorableHandle): Promi
     const db = await getDb();
     await db.put(STORE, { handle, savedAt: Date.now() } satisfies StoredHandle, key);
 
-    // Keep the store bounded: drop the oldest standalone-file handles
-    const keys = (await db.getAllKeys(STORE)).filter((k) => k !== ROOT_KEY && !k.startsWith(FOLDER_KEY_PREFIX));
+    // Keep the store bounded: drop the oldest handles of each group
+    const keys = await db.getAllKeys(STORE);
+    const folderKeys = keys.filter((k) => k.startsWith(FOLDER_KEY_PREFIX));
+    const fileKeys = keys.filter((k) => k !== ROOT_KEY && !k.startsWith(FOLDER_KEY_PREFIX));
 
-    if (keys.length > MAX_FILE_HANDLES) {
-      const entries = await Promise.all(keys.map(async (k) => [k, (await db.get(STORE, k))?.savedAt ?? 0] as const));
-      entries.sort((a, b) => a[1] - b[1]);
-      await Promise.all(entries.slice(0, keys.length - MAX_FILE_HANDLES).map(([k]) => db.delete(STORE, k)));
-    }
+    await Promise.all([dropOldest(db, folderKeys, MAX_FOLDER_HANDLES), dropOldest(db, fileKeys, MAX_FILE_HANDLES)]);
   } catch (error) {
     // Remembering is a convenience; never block opening or saving on it
     console.warn('Could not remember file handle', error);
+  }
+}
+
+async function dropOldest(db: IDBPDatabase<HandleDb>, keys: readonly string[], max: number): Promise<void> {
+  if (keys.length <= max) return;
+
+  const entries = await Promise.all(keys.map(async (k) => [k, (await db.get(STORE, k))?.savedAt ?? 0] as const));
+  entries.sort((a, b) => a[1] - b[1]);
+  await Promise.all(entries.slice(0, keys.length - max).map(([k]) => db.delete(STORE, k)));
+}
+
+/** The keys of every remembered folder (see FOLDER_KEY_PREFIX); none when the database can't be read. */
+export async function listFolderKeys(): Promise<string[]> {
+  try {
+    return (await (await getDb()).getAllKeys(STORE)).filter((k) => k.startsWith(FOLDER_KEY_PREFIX));
+  } catch {
+    return [];
   }
 }
 

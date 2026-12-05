@@ -3,6 +3,7 @@ import { Clock, FileText, Type, AlignLeft, BookOpen, Mic, Target, Check } from '
 import { Button, Input, Modal } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { useActiveContent, useTabsStore } from '@/features/tabs';
+import { documentKey } from '@/features/file-tree/api/fileSystem';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useWordCount } from '../hooks';
 import { useSelectedText } from '../stores/selection';
@@ -10,13 +11,30 @@ import { calculateTextStats, countText, readingMinutes, formatReadingTime, forma
 
 const plural = (n: number, word: string) => `${formatNumber(n)} ${n === 1 ? word : `${word}s`}`;
 
-/** The key a document's word goal is stored under: its path, or its tab while unsaved */
-function useGoalKey(): string | null {
-  return useTabsStore((s) => {
+interface GoalKeys {
+  /** Where the goal is stored: the document key (see documentKey), or the tab id while unsaved */
+  key: string;
+  /** The bare folder path a goal from before folder keys may still be stored under (see wordGoals) */
+  legacyKey: string | null;
+}
+
+function useGoalKeys(): GoalKeys | null {
+  // A primitive from the selector; the keys are derived outside it, so it doesn't return a new object each time
+  const pathOrId = useTabsStore((s) => {
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
 
     return tab ? (tab.path ?? tab.id) : null;
   });
+
+  if (pathOrId === null) return null;
+
+  const key = documentKey(pathOrId);
+
+  return { key, legacyKey: key === pathOrId ? null : pathOrId };
+}
+
+function goalOf(goals: Readonly<Record<string, number>>, { key, legacyKey }: GoalKeys): number | undefined {
+  return goals[key] ?? (legacyKey === null ? undefined : goals[legacyKey]);
 }
 
 export function WordCountWidget() {
@@ -24,8 +42,8 @@ export function WordCountWidget() {
   const count = useWordCount();
   const selectedText = useSelectedText((s) => s.text);
   const selection = useMemo(() => (selectedText ? countText(selectedText) : null), [selectedText]);
-  const goalKey = useGoalKey();
-  const goal = useSettingsStore((s) => (goalKey ? s.wordGoals[goalKey] : undefined));
+  const goalKeys = useGoalKeys();
+  const goal = useSettingsStore((s) => (goalKeys ? goalOf(s.wordGoals, goalKeys) : undefined));
 
   return (
     <>
@@ -62,7 +80,7 @@ export function WordCountWidget() {
         onOpenChange={setIsModalOpen}
         title="Document statistics"
       >
-        {goalKey && <GoalSetting goalKey={goalKey} goal={goal} words={count.words} />}
+        {goalKeys && <GoalSetting goalKeys={goalKeys} goal={goal} words={count.words} />}
         <DocumentStats />
       </Modal>
     </>
@@ -144,7 +162,7 @@ function GoalProgress({ words, goal }: { words: number; goal: number }) {
 }
 
 // A word goal for the open document; saved with the settings
-function GoalSetting({ goalKey, goal, words }: { goalKey: string; goal: number | undefined; words: number }) {
+function GoalSetting({ goalKeys, goal, words }: { goalKeys: GoalKeys; goal: number | undefined; words: number }) {
   const setWordGoal = useSettingsStore((s) => s.setWordGoal);
   const [draft, setDraft] = useState(goal ? String(goal) : '');
   const value = Number(draft);
@@ -156,7 +174,7 @@ function GoalSetting({ goalKey, goal, words }: { goalKey: string; goal: number |
       onSubmit={(e) => {
         e.preventDefault();
 
-        if (valid) setWordGoal(goalKey, value);
+        if (valid) setWordGoal(goalKeys.key, value, goalKeys.legacyKey);
       }}
     >
       <div className="flex-1">
@@ -183,7 +201,7 @@ function GoalSetting({ goalKey, goal, words }: { goalKey: string; goal: number |
             type="button"
             variant="ghost"
             onClick={() => {
-              setWordGoal(goalKey, null);
+              setWordGoal(goalKeys.key, null, goalKeys.legacyKey);
               setDraft('');
             }}
           >
