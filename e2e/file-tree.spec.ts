@@ -64,6 +64,25 @@ test('the context menu creates a folder inside a folder, and a file inside that 
   expect(await app.readFile('assets/drafts/inside.md')).toBe('');
 });
 
+test('releasing the right button over a menu item chooses nothing @documents', async ({ app, page }) => {
+  // Linux and macOS open the menu on the press, so the release can land on an item that the
+  // menu shifted under the pointer to fit the window. Only the release is replayed here.
+  await app.treeItem('notes.md').click({ button: 'right' });
+  const item = page.getByRole('menuitem', { name: 'Rename…' });
+  const box = await item.boundingBox();
+
+  if (!box) throw new Error('the Rename item has no box');
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.up({ button: 'right' });
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(item).toBeVisible();
+
+  // A left click still chooses
+  await item.click();
+  await expect(nameDialog(page)).toContainText('Rename file');
+});
+
 test('a file row creates beside the file @documents', async ({ app, page }) => {
   await app.treeItem('notes.md').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'New file…' }).click();
@@ -366,9 +385,12 @@ test('a move onto a taken name, ignoring case, is refused without overwriting (#
   await expect(nameDialog(page)).toBeHidden();
   await expect(app.treeItem('Notes.md')).toBeVisible();
 
-  await app.treeItem('notes.md').dragTo(app.treeItem('assets'));
-
-  await expect(page.getByText('notes.md already exists in assets')).toBeVisible();
+  // The tree may still be settling after the new file, which can swallow the first drag. A
+  // refused move changes nothing, so dragging again is safe.
+  await expect(async () => {
+    await app.treeItem('notes.md').dragTo(app.treeItem('assets'));
+    await expect(page.getByText('notes.md already exists in assets')).toBeVisible({ timeout: 1000 });
+  }).toPass();
   expect(await app.readFile('notes.md')).toBe(seedText('notes.md'));
   expect(await app.readFile('assets/Notes.md')).toBe('');
 });

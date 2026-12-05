@@ -54,7 +54,7 @@ function blockKey(text: string): string {
  * (`[guide]:   <url>` comes back as `[guide]: url`).
  */
 function definitionKey(text: string): string {
-  if (FOOTNOTE_DEFINITION.test(text)) return `footnote\0${blockKey(text.replace('[', '\\['))}`;
+  if (FOOTNOTE_DEFINITION.test(text)) return `footnote\0${blockKey(text.replace(/^( {0,3})\[/, '$1\\['))}`;
 
   const env: DefinitionEnv = {};
   comparer.parse(text, env);

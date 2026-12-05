@@ -39,7 +39,7 @@ interface Layout {
 const MIN_WIDTH = 3;
 
 /** Emoji, and the East Asian wide and fullwidth ranges, take two columns in a monospace font */
-const WIDE = /\p{Extended_Pictographic}|[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u;
+const WIDE = /\p{Extended_Pictographic}|[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
 
 /** Containers whose line prefixes (`> `, list indents) this slice doesn't rewrite */
 const CONTAINERS = new Set(['Blockquote', 'ListItem']);
