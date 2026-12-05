@@ -200,7 +200,9 @@ test('stepping through find matches and recounting run no highlight pass (#295) 
   test.skip(app.editorMode !== 'wysiwyg', 'the highlight plugin runs in rich text only; the preview colours code on its own render');
 
   await expect(block(app, 'interface Owl').locator('.hljs-keyword')).toHaveText('interface');
-  await app.editingSurface().click();
+  // In the heading, above every match: find counts from the caret, and a click in the middle of
+  // the page lands below some matches where the fonts are smaller (Linux)
+  await app.placeCursorAfter('Code colours');
   await page.keyboard.press('ControlOrMeta+f');
 
   const bar = page.getByRole('search', { name: 'Find in document' });

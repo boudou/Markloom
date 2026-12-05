@@ -162,12 +162,20 @@ interface ContextMenuItemProps extends ComponentPropsWithoutRef<typeof ContextMe
 }
 
 export const ContextMenuItem = forwardRef<HTMLDivElement, ContextMenuItemProps>(function ContextMenuItem(
-  { hint, description, children, className, ...props },
+  { hint, description, children, className, onPointerUp, ...props },
   ref
 ) {
   return (
     <ContextMenuPrimitive.Item
       ref={ref}
+      // Linux and macOS open the menu on the right button's press, so its release lands on the
+      // menu. When the menu shifts to fit the window, an item lies under the pointer, and Radix
+      // would choose it on that release. Only the left button chooses by release.
+      onPointerUp={(event) => {
+        onPointerUp?.(event);
+
+        if (event.button === 2) event.preventDefault();
+      }}
       className={cn(
         'relative flex items-start px-2 py-1.5 text-sm text-text-primary rounded-[7px] cursor-default outline-hidden',
         // Muted text, not opacity: the reason under a disabled item must stay readable
