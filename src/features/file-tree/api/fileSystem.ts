@@ -14,7 +14,7 @@ import {
 // The three kinds of document path. Only this file tells them apart (see storeFor):
 // - "desktop:C:/Users/me/notes/plan.md": a file the OS handed to the desktop app, or a file in a folder handed
 //   to it (the folder itself is then the open root, "desktop:C:/Users/me/notes"), read through the Electron bridge
-// - "file://<id>/plan.md": a file opened on its own (Open file, Save as, or handed to the installed web app by the OS; see standalonePathFor)
+// - "file://<id>/plan.md": a file opened on its own (Open file, Save as outside the open folder, or handed to the installed web app by the OS; see standalonePathFor)
 // - "<open folder name>/sub/plan.md": a file inside the open folder. Only the open folder's documents keep such
 //   paths: opening another folder, which may have the same name, detaches the previous one's (see openRoot)
 const DESKTOP_PREFIX = 'desktop:';
@@ -231,7 +231,26 @@ export async function openFileDialog(): Promise<{ path: string; content: string 
   }
 }
 
-// Save-as dialog. Returns the new file's path (writable later via writeFile), or null if cancelled.
+/**
+ * The folder path of a file inside the open folder ("notes/sub/plan.md"), or null when it lies outside it
+ * or another folder opened meanwhile. A file saved there stays in the folder, so its relative images resolve.
+ */
+async function openFolderPathFor(handle: FileSystemFileHandle): Promise<string | null> {
+  const folder = openFolder;
+
+  if (!folder) return null;
+
+  const parts = await folder.handle.resolve(handle);
+
+  if (!parts || openFolder !== folder) return null;
+
+  return [folder.handle.name, ...parts].join('/');
+}
+
+/**
+ * Save-as dialog. Returns the new file's path (writable later via writeFile), or null if cancelled:
+ * a folder path when the file is inside the open folder, otherwise a standalone one.
+ */
 export async function saveFileDialog(
   content: string,
   suggestedName: string = 'document.md'
@@ -249,7 +268,7 @@ export async function saveFileDialog(
 
     await writeHandle(handle, content);
 
-    return await adoptFileHandle(handle);
+    return (await openFolderPathFor(handle)) ?? (await adoptFileHandle(handle));
   } catch (error) {
     if (isAbortError(error)) return null;
     throw error;
