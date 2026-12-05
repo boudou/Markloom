@@ -12,8 +12,9 @@ import {
 import { keymap, EditorView } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { defaultKeymap } from '@codemirror/commands';
-import type { MarkdownAction } from '../types';
+import { isTableAction, type MarkdownAction } from '../types';
 import { SHORTCUTS } from '@/lib/shortcuts';
+import { runTableAction } from './table';
 
 const INLINE_MARKERS: Partial<Record<MarkdownAction, [string, string, string]>> = {
   bold: ['**', '**', 'bold text'],
@@ -294,6 +295,7 @@ export function runMarkdownAction(view: EditorView, action: MarkdownAction): voi
   // Cursor lands on an empty line below the table, where typing starts a paragraph
   else if (action === 'table') insertBlock(view, TABLE, TABLE.length);
   else if (action === 'hr') insertBlock(view, '---');
+  else if (isTableAction(action)) runTableAction(view, action);
   view.focus();
 }
 

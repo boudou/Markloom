@@ -1,7 +1,8 @@
 // Table editing (#308): in Markdown mode, Tab and Shift+Tab move between table cells and tidy the
 // table into padded columns; Tab in the last cell adds a row. Outside a table, and in a table inside
-// a quote, Tab still indents. Rich text already moves between cells with Tab and Shift+Tab.
-import type { Page } from '@playwright/test';
+// a quote, Tab still indents. Rich text already moves between cells with Tab and Shift+Tab. The
+// table actions in the command palette (#309) add, delete and align rows and columns in both editors.
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectNoPreviewInRichText, type MarkloomApp } from './fixtures';
 
 function markdownOnly(reason: string): void {
@@ -178,4 +179,195 @@ test('Rich text: Tab and Shift+Tab move between cells @tables @rich-text', async
 
   // Moving between cells is not an edit
   await expect(page.getByRole('tablist', { name: 'Open documents' }).getByRole('tab', { name: 'tables.md', exact: true })).toBeVisible();
+});
+
+// Table actions (#309), from the command palette with the caret in the grid table's middle cell (a2)
+
+const GRID = ['| H1  | H2  | H3  |', '| --- | --- | --- |', '| a1  | a2  | a3  |', '| b1  | b2  | b3  |'];
+
+const EMPTY_ROW = '|     |     |     |';
+
+interface TableActionCase {
+  label: string;
+  /** The grid table's source afterwards */
+  source: string[];
+  /** The body cell (row, column) that holds the caret afterwards */
+  caret: [number, number];
+}
+
+const TABLE_ACTION_CASES: TableActionCase[] = [
+  { label: 'Insert row above', source: [GRID[0], GRID[1], EMPTY_ROW, GRID[2], GRID[3]], caret: [0, 1] },
+  { label: 'Insert row below', source: [GRID[0], GRID[1], GRID[2], EMPTY_ROW, GRID[3]], caret: [1, 1] },
+  { label: 'Delete row', source: [GRID[0], GRID[1], GRID[3]], caret: [0, 1] },
+  {
+    label: 'Insert column left',
+    source: ['| H1  |     | H2  | H3  |', '| --- | --- | --- | --- |', '| a1  |     | a2  | a3  |', '| b1  |     | b2  | b3  |'],
+    caret: [0, 1],
+  },
+  {
+    label: 'Insert column right',
+    source: ['| H1  | H2  |     | H3  |', '| --- | --- | --- | --- |', '| a1  | a2  |     | a3  |', '| b1  | b2  |     | b3  |'],
+    caret: [0, 2],
+  },
+  { label: 'Delete column', source: ['| H1  | H3  |', '| --- | --- |', '| a1  | a3  |', '| b1  | b3  |'], caret: [0, 1] },
+  { label: 'Align column left', source: [GRID[0], '| --- | :-- | --- |', GRID[2], GRID[3]], caret: [0, 1] },
+  { label: 'Align column center', source: [GRID[0], '| --- | :-: | --- |', GRID[2], GRID[3]], caret: [0, 1] },
+  { label: 'Align column right', source: [GRID[0], '| --- | --: | --- |', GRID[2], GRID[3]], caret: [0, 1] },
+  { label: 'Format table', source: GRID, caret: [0, 1] },
+];
+
+/** Runs a command palette entry by its exact label */
+async function runCommand(page: Page, label: string): Promise<void> {
+  await page.keyboard.press('ControlOrMeta+Shift+p');
+  await page.getByRole('combobox', { name: 'Command' }).fill(label);
+  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toContainText(label, { timeout: 3_000 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+}
+
+/** Puts the caret at the start of the grid table's middle cell (Markdown) or the end of it (rich text) */
+async function caretInMiddleCell(app: MarkloomApp): Promise<void> {
+  if (app.editorMode === 'wysiwyg') {
+    await app.placeCursorAfter('a2');
+
+    return;
+  }
+
+  await caretAtLineStart(app, '| a1 | a2 |');
+
+  // `| a1 | ` comes before the cell
+  for (let step = 0; step < 7; step++) await app.page.keyboard.press('ArrowRight');
+}
+
+/**
+ * The table with every run of spaces and of dashes cut to one. Rich text writes an edited table
+ * through remark, which pads each column to its widest cell, where Markdown mode pads every column
+ * to at least three.
+ */
+function unpadded(lines: string[]): string[] {
+  return lines.map((line) => line.replace(/-+/g, '-').replace(/ +/g, ' '));
+}
+
+/** The grid table's source: the editor's lines in Markdown mode, the saved file in rich text */
+async function gridSource(app: MarkloomApp): Promise<string[]> {
+  let lines: string[];
+
+  if (app.editorMode === 'split') lines = await app.sourceLines();
+  else {
+    await app.save();
+    lines = (await app.readFile('tables.md')).split('\n');
+  }
+
+  const start = lines.findIndex((line) => line.startsWith('| H1'));
+  const end = lines.findIndex((line, index) => index > start && !line.startsWith('|'));
+
+  return lines.slice(start, end);
+}
+
+function gridTable(app: MarkloomApp): Locator {
+  return app.rendered().locator('table', { has: app.page.locator('th', { hasText: 'H1' }) });
+}
+
+/** The grid table's body rows (rich text keeps its header row in the tbody) */
+function bodyRows(app: MarkloomApp): Locator {
+  return gridTable(app).locator('tr', { has: app.page.locator('td') });
+}
+
+for (const { label, source, caret } of TABLE_ACTION_CASES) {
+  test(`${label} edits the table around the caret @tables @editing`, async ({ app, page }) => {
+    if (label === 'Format table') markdownOnly('rich text always writes formatted tables, so it lists no Format table');
+
+    await caretInMiddleCell(app);
+    await runCommand(page, label);
+    await page.keyboard.type('X');
+
+    const [row, column] = caret;
+
+    await expect(bodyRows(app).nth(row).locator('td').nth(column)).toContainText('X');
+
+    // Take the typing back out, so the source shows the action alone
+    await page.keyboard.press('Backspace');
+
+    if (app.editorMode === 'split') expect(await gridSource(app)).toEqual(source);
+    else expect(unpadded(await gridSource(app))).toEqual(unpadded(source));
+  });
+}
+
+test('One undo takes back a table action @tables @editing', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+  await runCommand(page, 'Insert column right');
+  await expect(gridTable(app).locator('th')).toHaveCount(4);
+  await page.keyboard.press('ControlOrMeta+z');
+
+  await expect(gridTable(app).locator('th')).toHaveText(['H1', 'H2', 'H3']);
+  await expect(gridTable(app).locator('td')).toHaveText(['a1', 'a2', 'a3', 'b1', 'b2', 'b3']);
+
+  if (app.editorMode === 'split') expect(await linesFrom(app, '| H1', 4)).toEqual(['| H1 | H2 | H3 |', '|---|---|---|', '| a1 | a2 | a3 |', '| b1 | b2 | b3 |']);
+});
+
+test('Align column center centres the column @tables', async ({ app, page }) => {
+  await caretInMiddleCell(app);
+  await runCommand(page, 'Align column center');
+
+  await expect(gridTable(app).locator('th', { hasText: 'H2' })).toHaveCSS('text-align', 'center');
+  await expect(gridTable(app).locator('td', { hasText: 'b2' })).toHaveCSS('text-align', 'center');
+  await expect(gridTable(app).locator('td', { hasText: 'b1' })).not.toHaveCSS('text-align', 'center');
+});
+
+test('The header row and the only column stay @tables @editing', async ({ app, page }) => {
+  await app.placeCursorAfter('H2');
+  await runCommand(page, 'Delete row');
+  await runCommand(page, 'Insert row above');
+
+  await expect(gridTable(app).locator('th')).toHaveText(['H1', 'H2', 'H3']);
+  await expect(bodyRows(app)).toHaveCount(2);
+
+  await runCommand(page, 'Delete column');
+  await runCommand(page, 'Delete column');
+  await runCommand(page, 'Delete column');
+
+  await expect(gridTable(app).locator('th')).toHaveCount(1);
+});
+
+test('Outside a table the table actions change nothing @tables @editing', async ({ app, page }) => {
+  // Ten trips through the palette
+  test.slow();
+
+  for (const { label } of TABLE_ACTION_CASES) {
+    if (label === 'Format table' && app.editorMode === 'wysiwyg') continue;
+
+    await app.placeCursorAfter('Closing paragraph.');
+    await runCommand(page, label);
+  }
+
+  // Any change to the document would mark it unsaved
+  await expect(app.tab('tables.md')).toHaveAccessibleName('tables.md');
+});
+
+test('Rich text lists no Format table @tables @rich-text', async ({ page }) => {
+  richTextOnly('Markdown mode formats tables');
+
+  await page.keyboard.press('ControlOrMeta+Shift+p');
+  await page.getByRole('combobox', { name: 'Command' }).fill('Format table');
+
+  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: /Format table/ })).toHaveCount(0);
+
+  await page.getByRole('combobox', { name: 'Command' }).fill('Align column');
+  await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+});
+
+test('Rich text: Insert > Table writes plain delimiters @tables @insert @rich-text', async ({ app, page }) => {
+  richTextOnly('Markdown mode inserts a fixed snippet');
+
+  await app.placeCursorAfter('Closing paragraph.');
+  await app.insert('Table');
+  await page.keyboard.type('After');
+  await app.save();
+
+  const saved = await app.readFile('tables.md');
+  const inserted = saved.slice(saved.indexOf('Closing paragraph.'));
+
+  expect(inserted).toMatch(/^\| -+ \| -+ \| -+ \|$/m);
+  expect(inserted).not.toContain(':-');
 });

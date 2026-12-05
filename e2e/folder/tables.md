@@ -26,6 +26,13 @@ Wide characters:
 | 名前 | 👍 |
 | abc | 👨‍👩‍👧 |
 
+Grid table:
+
+| H1 | H2 | H3 |
+|---|---|---|
+| a1 | a2 | a3 |
+| b1 | b2 | b3 |
+
 > | Quoted | Table |
 > |---|---|
 > | q1 | q2 |
